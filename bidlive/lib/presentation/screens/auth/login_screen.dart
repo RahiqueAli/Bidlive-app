@@ -55,6 +55,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     result.fold((f) => _showError(f.message), (_) {});
   }
 
+  Future<void> _signInAsDemo() async {
+    setState(() => _isLoading = true);
+    final result = await ref.read(authRepositoryProvider).signInAsDemo();
+    if (mounted) setState(() => _isLoading = false);
+    result.fold((f) => _showError(f.message), (_) {});
+  }
+
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -68,8 +75,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
     return LoadingOverlay(
       isLoading: _isLoading,
       child: Scaffold(
@@ -189,6 +194,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       minimumSize: const Size.fromHeight(52),
                     ),
                   ).animate().fadeIn(delay: 400.ms),
+
+                  const SizedBox(height: 12),
+
+                  // Instant Demo
+                  OutlinedButton.icon(
+                    onPressed: _signInAsDemo,
+                    icon: const Icon(Icons.flash_on_rounded, size: 20),
+                    label: const Text('Try Instant Demo'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                      foregroundColor: AppTheme.primaryOrange,
+                      side: const BorderSide(color: AppTheme.primaryOrange),
+                    ),
+                  ).animate().fadeIn(delay: 425.ms),
 
                   const SizedBox(height: 32),
 

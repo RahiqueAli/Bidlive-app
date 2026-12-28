@@ -239,6 +239,41 @@ app.post('/auth/google', async (req, res) => {
   }
 });
 
+app.post('/auth/demo', async (_req, res) => {
+  const demoEmail = 'demo@bidlive.app';
+  const demoId = 'demo-user-bidlive';
+  try {
+    const existing = await pool.query(
+      `SELECT ${PUBLIC_USER_COLS} FROM users WHERE email = $1`,
+      [demoEmail]
+    );
+
+    let user;
+    if ((existing.rowCount ?? 0) > 0) {
+      user = existing.rows[0];
+    } else {
+      const inserted = await pool.query(
+        `INSERT INTO users (id, name, email, role, wallet_balance)
+         VALUES ($1, 'Demo Bidder', $2, 'user', 10000.00)
+         RETURNING ${PUBLIC_USER_COLS}`,
+        [demoId, demoEmail]
+      );
+      user = inserted.rows[0];
+    }
+
+    const token = signToken({
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+    });
+    res.json({ token, user });
+  } catch (err) {
+    console.error('POST /auth/demo error:', err);
+    res.status(500).json({ error: 'Instant demo login failed' });
+  }
+});
+
 app.get('/auth/me', requireAuth, async (req: AuthRequest, res) => {
   try {
     const result = await pool.query(

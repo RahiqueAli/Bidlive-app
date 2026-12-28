@@ -131,6 +131,21 @@ class AuthRepositoryImpl implements AuthRepository {
     }
   }
 
+  Future<Either<Failure, UserEntity>> signInAsDemo() async {
+    try {
+      final res = await _api.dio.post('/auth/demo');
+      final data = res.data as Map<String, dynamic>;
+      await _api.saveToken(data['token'] as String);
+      final user = userFromApi(data['user'] as Map<String, dynamic>);
+      _setUser(user);
+      return Right(user);
+    } on DioException catch (e) {
+      return Left(AuthFailure(_dioError(e, 'Instant demo login failed')));
+    } catch (_) {
+      return const Left(AuthFailure('Instant demo login failed. Please try again.'));
+    }
+  }
+
   @override
   Future<Either<Failure, void>> signOut() async {
     try {
