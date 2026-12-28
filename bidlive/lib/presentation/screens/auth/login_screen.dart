@@ -216,6 +216,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     Container(
                                       width: 36,
                                       height: 36,
+                                      padding: const EdgeInsets.all(4),
                                       decoration: BoxDecoration(
                                         color:
                                             Colors.white.withValues(alpha: 0.9),
@@ -225,10 +226,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                               .withValues(alpha: 0.7),
                                         ),
                                       ),
-                                      child: const Icon(
-                                        Icons.gavel_rounded,
-                                        color: _brandSignal,
-                                        size: 20,
+                                      child: Image.asset(
+                                        'assets/images/app_logo.png',
+                                        fit: BoxFit.contain,
                                       ),
                                     ),
                                     const SizedBox(width: 8),
