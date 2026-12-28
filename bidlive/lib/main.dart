@@ -23,7 +23,9 @@ void main() async {
   ]);
   final prefs = results[0] as SharedPreferences;
 
-  final stripeKey = dotenv.env['STRIPE_PUBLISHABLE_KEY'] ?? '';
+  final stripeKey = dotenv.isInitialized
+      ? (dotenv.env['STRIPE_PUBLISHABLE_KEY'] ?? '')
+      : '';
   if (!kIsWeb && stripeKey.isNotEmpty) {
     Stripe.publishableKey = stripeKey;
   }

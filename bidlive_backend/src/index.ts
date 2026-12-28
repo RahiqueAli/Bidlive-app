@@ -15,6 +15,16 @@ dotenv.config();
 const app = express();
 app.use(cors());
 app.use(express.json());
+// Serve non-secret public runtime config for Flutter Web so dotenv.load() succeeds
+app.get('/assets/.env', (req, res) => {
+  const apiUrl = process.env.PUBLIC_API_URL || `https://${req.get('host')}`;
+  const wsUrl = apiUrl.replace(/^http/, 'ws');
+  const stripePub = process.env.STRIPE_PUBLISHABLE_KEY || '';
+  res.type('text/plain').send(
+    `API_BASE_URL=${apiUrl}\nWS_URL=${wsUrl}\nSTRIPE_PUBLISHABLE_KEY=${stripePub}\n`
+  );
+});
+
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.get(['/', '/demo.html'], (_req, res) => {
