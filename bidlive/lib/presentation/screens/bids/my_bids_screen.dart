@@ -299,6 +299,7 @@ class ProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentUserProvider).value;
     final isDark = ref.watch(themeModeProvider);
+    final currency = ref.watch(currencyProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -311,7 +312,7 @@ class ProfileScreen extends ConsumerWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 116),
         children: [
           // Avatar + name
           Center(
@@ -351,7 +352,7 @@ class ProfileScreen extends ConsumerWidget {
           Row(
             children: [
               Expanded(child: _StatCard(label: 'Wallet Balance',
-                  value: '\$${user?.walletBalance.toStringAsFixed(0) ?? '0'}',
+                  value: formatBidPrice(user?.walletBalance ?? 0, currency),
                   icon: Icons.account_balance_wallet_outlined,
                   color: AppTheme.success)),
               const SizedBox(width: 12),
@@ -376,6 +377,23 @@ class ProfileScreen extends ConsumerWidget {
           const SizedBox(height: 16),
 
           _MenuSection('Settings', [
+            _MenuItem(
+              icon: Icons.currency_exchange_rounded,
+              label: 'Currency',
+              trailing: SegmentedButton<AppCurrency>(
+                segments: const [
+                  ButtonSegment(value: AppCurrency.usd, label: Text('\$ USD')),
+                  ButtonSegment(value: AppCurrency.inr, label: Text('₹ INR')),
+                ],
+                selected: {currency},
+                onSelectionChanged: (s) =>
+                    ref.read(currencyProvider.notifier).setCurrency(s.first),
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ),
             _MenuItem(icon: Icons.notifications_outlined, label: 'Notifications',
                 trailing: Switch(
                   value: ref.watch(notificationsEnabledProvider),
@@ -408,7 +426,7 @@ class ProfileScreen extends ConsumerWidget {
               onTap: () => _showInfoSheet(
                 context,
                 'Privacy Policy',
-                'BidLive stores your profile, auction listings, bids, and wallet transactions securely in Firebase. '
+                'BidLive stores your profile, auction listings, bids, and wallet transactions securely in Neon PostgreSQL via Render. '
                 'Bidder display names are masked publicly during live auctions to protect your identity.',
               ),
             ),

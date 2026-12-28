@@ -5,7 +5,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/bid_rules.dart';
 import '../../../domain/entities/auction_entity.dart';
@@ -53,15 +52,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   List<AuctionEntity> _applyFilterAndSort(
     List<AuctionEntity> auctions,
     String sortBy,
+    String? currentUserId,
   ) {
     final q = _searchText.trim().toLowerCase();
-    var list = q.isEmpty
-        ? List<AuctionEntity>.from(auctions)
-        : auctions.where((a) {
-            return a.title.toLowerCase().contains(q) ||
-                a.description.toLowerCase().contains(q) ||
-                a.category.toLowerCase().contains(q);
-          }).toList();
+    var list = auctions.where((a) {
+      // User's own uploaded items live under My Auctions (/my-auctions), not Home
+      if (currentUserId != null && a.sellerId == currentUserId) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      return a.title.toLowerCase().contains(q) ||
+          a.description.toLowerCase().contains(q) ||
+          a.category.toLowerCase().contains(q);
+    }).toList();
 
     switch (sortBy) {
       case 'highest_bid':
@@ -83,6 +86,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final user = ref.watch(currentUserProvider).value;
     final selectedCategory = ref.watch(selectedCategoryProvider);
     final selectedSort = ref.watch(homeSortProvider);
+    final currency = ref.watch(currencyProvider);
     final auctionsAsync = ref.watch(liveAuctionsProvider(selectedCategory));
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isDesktop = screenWidth >= 900;
@@ -116,6 +120,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   }
                 },
                 walletBalance: user?.walletBalance ?? 0.0,
+                currency: currency,
+                onToggleCurrency: () =>
+                    ref.read(currencyProvider.notifier).toggle(),
                 userName: user?.name ?? 'Bidder',
                 avatarUrl: user?.avatarUrl,
                 showInlineSearch: isDesktop,
@@ -201,6 +208,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                           final count = _applyFilterAndSort(
                                             list,
                                             selectedSort,
+                                            user?.uid,
                                           ).length;
                                           return Container(
                                             padding: const EdgeInsets.symmetric(
@@ -353,8 +361,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                         data: (auctions) {
-                          final filtered =
-                              _applyFilterAndSort(auctions, selectedSort);
+                          final filtered = _applyFilterAndSort(
+                            auctions,
+                            selectedSort,
+                            user?.uid,
+                          );
                           if (filtered.isEmpty) {
                             return SliverToBoxAdapter(
                               child: _PageContainer(
@@ -502,6 +513,8 @@ class _TopNavBar extends StatelessWidget {
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onSearchSubmitted;
   final double walletBalance;
+  final AppCurrency currency;
+  final VoidCallback onToggleCurrency;
   final String userName;
   final String? avatarUrl;
   final bool showInlineSearch;
@@ -511,6 +524,8 @@ class _TopNavBar extends StatelessWidget {
     required this.onSearchChanged,
     required this.onSearchSubmitted,
     required this.walletBalance,
+    required this.currency,
+    required this.onToggleCurrency,
     required this.userName,
     this.avatarUrl,
     required this.showInlineSearch,
@@ -518,8 +533,6 @@ class _TopNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 2);
-
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
@@ -658,6 +671,35 @@ class _TopNavBar extends StatelessWidget {
                         const SizedBox(width: 10),
                       ],
 
+                      // Currency toggle pill (USD / INR)
+                      GestureDetector(
+                        onTap: onToggleCurrency,
+                        child: Container(
+                          height: 38,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: _Palette.surfaceContainer
+                                .withValues(alpha: 0.78),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: _Palette.outlineVariant),
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                currency == AppCurrency.inr ? '₹ INR' : '\$ USD',
+                                style: const TextStyle(
+                                  color: _Palette.accentText,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(width: 8),
+
                       // Wallet pill
                       GestureDetector(
                         onTap: () => context.push('/wallet'),
@@ -679,7 +721,11 @@ class _TopNavBar extends StatelessWidget {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                currency.format(walletBalance),
+                                formatBidPrice(
+                                  walletBalance,
+                                  currency,
+                                  decimalDigits: 0,
+                                ),
                                 style: const TextStyle(
                                   color: _Palette.onSurface,
                                   fontSize: 13,
@@ -779,7 +825,7 @@ class _FeaturedHeroStrip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.watch(currencyProvider);
     final bidsAsync = ref.watch(auctionBidsProvider(auction.auctionId));
     final nextMin = auction.currentBid + BidRules.nextIncrement(auction.currentBid);
 
@@ -903,7 +949,7 @@ class _FeaturedHeroStrip extends ConsumerWidget {
                   ),
                 ),
                 Text(
-                  currency.format(auction.currentBid),
+                  formatBidPrice(auction.currentBid, currency),
                   style: const TextStyle(
                     color: _Palette.accentText,
                     fontSize: 26,
@@ -1000,7 +1046,7 @@ class _FeaturedHeroStrip extends ConsumerWidget {
                       ),
                     ),
                     Text(
-                      'Next min: ${currency.format(nextMin)}',
+                      'Next min: ${formatBidPrice(nextMin, currency)}',
                       style: const TextStyle(
                         color: _Palette.liveEmerald,
                         fontSize: 12,
@@ -1092,7 +1138,7 @@ class _FeaturedHeroStrip extends ConsumerWidget {
                               ],
                             ),
                             Text(
-                              currency.format(b.amount),
+                              formatBidPrice(b.amount, currency),
                               style: TextStyle(
                                 color: i == 0
                                     ? _Palette.accentText
@@ -1180,7 +1226,7 @@ class _FeaturedHeroStrip extends ConsumerWidget {
   }
 }
 
-class _MarketplacePulseStrip extends StatelessWidget {
+class _MarketplacePulseStrip extends ConsumerWidget {
   final List<AuctionEntity> auctions;
   final bool isWide;
 
@@ -1190,7 +1236,8 @@ class _MarketplacePulseStrip extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final currency = ref.watch(currencyProvider);
     final totalBids = auctions.fold<int>(0, (s, a) => s + a.bidCount);
     final endingUnderHour = auctions
         .where((a) =>
@@ -1201,7 +1248,6 @@ class _MarketplacePulseStrip extends StatelessWidget {
     final topLot = auctions.isEmpty
         ? 0.0
         : auctions.map((a) => a.currentBid).reduce((a, b) => a > b ? a : b);
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
 
     final tiles = [
       _PulseTile(
@@ -1225,7 +1271,7 @@ class _MarketplacePulseStrip extends StatelessWidget {
       _PulseTile(
         icon: Icons.verified_outlined,
         iconColor: _Palette.liveEmerald,
-        value: currency.format(topLot),
+        value: formatBidPrice(topLot, currency),
         label: 'Top Lot',
       ),
     ];

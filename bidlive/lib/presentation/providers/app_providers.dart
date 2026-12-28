@@ -6,6 +6,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:intl/intl.dart';
+import '../../core/constants/app_constants.dart';
 import '../../data/repositories/auth_repository_impl.dart';
 import '../../data/repositories/auction_repository_impl.dart';
 import '../../data/repositories/user_repository_impl.dart';
@@ -88,6 +90,54 @@ final notificationsEnabledProvider =
   final prefs = ref.watch(sharedPreferencesProvider);
   return NotificationsEnabledNotifier(prefs);
 });
+
+enum AppCurrency { usd, inr }
+
+final currencyProvider =
+    StateNotifierProvider<CurrencyNotifier, AppCurrency>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  return CurrencyNotifier(prefs);
+});
+
+class CurrencyNotifier extends StateNotifier<AppCurrency> {
+  final SharedPreferences _prefs;
+  static const _key = 'preferred_currency';
+
+  CurrencyNotifier(this._prefs)
+      : super((_prefs.getString(_key) ?? 'usd') == 'inr'
+            ? AppCurrency.inr
+            : AppCurrency.usd);
+
+  void toggle() {
+    state = state == AppCurrency.usd ? AppCurrency.inr : AppCurrency.usd;
+    _prefs.setString(_key, state == AppCurrency.inr ? 'inr' : 'usd');
+  }
+
+  void setCurrency(AppCurrency currency) {
+    state = currency;
+    _prefs.setString(_key, currency == AppCurrency.inr ? 'inr' : 'usd');
+  }
+}
+
+String formatBidPrice(
+  num usdAmount,
+  AppCurrency currency, {
+  int decimalDigits = 0,
+}) {
+  if (currency == AppCurrency.inr) {
+    final inr = usdAmount * AppConstants.usdToInrRate;
+    return NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: decimalDigits,
+    ).format(inr);
+  }
+  return NumberFormat.currency(
+    locale: 'en_US',
+    symbol: '\$',
+    decimalDigits: decimalDigits,
+  ).format(usdAmount);
+}
 
 class NotificationsEnabledNotifier extends StateNotifier<bool> {
   final SharedPreferences _prefs;

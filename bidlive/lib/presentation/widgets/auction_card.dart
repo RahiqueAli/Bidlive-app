@@ -6,7 +6,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:intl/intl.dart';
 import '../../domain/entities/auction_entity.dart';
 import '../providers/app_providers.dart';
 import 'countdown_timer.dart';
@@ -39,7 +38,7 @@ class _AuctionCardState extends ConsumerState<AuctionCard> {
   @override
   Widget build(BuildContext context) {
     final auction = widget.auction;
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.watch(currencyProvider);
     final watchlist = ref.watch(watchlistProvider).value ?? const [];
     final isWatched = _localWatched ??
         watchlist.any((a) => a.auctionId == auction.auctionId);
@@ -208,7 +207,7 @@ class _AuctionCardState extends ConsumerState<AuctionCard> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  currency.format(auction.currentBid),
+                                  formatBidPrice(auction.currentBid, currency),
                                   style: const TextStyle(
                                     color: _accentText,
                                     fontSize: 18,

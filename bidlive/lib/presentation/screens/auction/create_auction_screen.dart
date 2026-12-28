@@ -95,14 +95,18 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
         .createAuction(auction, _images);
 
     setState(() => _isLoading = false);
+    if (!mounted) return;
     result.fold(
       (f) => ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(f.message), backgroundColor: AppTheme.error)),
       (_) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Auction created successfully! 🎉'),
-              backgroundColor: AppTheme.success));
-        context.pop();
+          const SnackBar(
+            content: Text('Item listed! View it under My Auctions.'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+        context.go('/my-auctions');
       },
     );
   }
