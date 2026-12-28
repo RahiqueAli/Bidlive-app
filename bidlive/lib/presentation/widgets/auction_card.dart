@@ -21,15 +21,15 @@ class AuctionCard extends ConsumerStatefulWidget {
 }
 
 class _AuctionCardState extends ConsumerState<AuctionCard> {
-  static const _surface = Color(0xFF0C0C0E);
-  static const _surfaceLow = Color(0xFF141418);
-  static const _surfaceContainer = Color(0xFF1C1C22);
-  static const _surfaceHigh = Color(0xFF26262F);
+  static const _surface = Color(0xFF0D0B12);
+  static const _surfaceLow = Color(0xFF15121D);
+  static const _surfaceContainer = Color(0xFF1E192A);
+  static const _surfaceHigh = Color(0xFF29223A);
   static const _onSurface = Color(0xFFF8FAFC);
-  static const _onSurfaceVariant = Color(0xFFA8A8B3);
-  static const _outlineVariant = Color(0xFF32323E);
-  static const _accent = Color(0xFFF59E0B);
-  static const _accentText = Color(0xFFFBBF24);
+  static const _onSurfaceVariant = Color(0xFFB2ACC2);
+  static const _outlineVariant = Color(0xFF38304A);
+  static const _accent = Color(0xFFA855F7);
+  static const _accentText = Color(0xFFD8B4FE);
   static const _liveEmerald = Color(0xFF34D399);
 
   bool _hovered = false;
@@ -286,8 +286,8 @@ class _StatusBadge extends StatelessWidget {
     final bg = isLive
         ? const Color(0xFF047857).withValues(alpha: 0.94)
         : status == AuctionStatus.scheduled
-            ? const Color(0xFFB45309).withValues(alpha: 0.94)
-            : const Color(0xFF32323E).withValues(alpha: 0.92);
+            ? const Color(0xFF9333EA).withValues(alpha: 0.94)
+            : const Color(0xFF38304A).withValues(alpha: 0.92);
     final label = isLive
         ? 'LIVE'
         : status == AuctionStatus.scheduled

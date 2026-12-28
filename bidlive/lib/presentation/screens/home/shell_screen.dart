@@ -9,11 +9,11 @@ class ShellScreen extends ConsumerWidget {
   final Widget child;
   const ShellScreen({super.key, required this.child});
 
-  static const _surfaceLow = Color(0xFF141418);
-  static const _outlineVariant = Color(0xFF32323E);
-  static const _primary = Color(0xFFB45309);
-  static const _accentText = Color(0xFFFBBF24);
-  static const _onSurfaceVariant = Color(0xFFA8A8B3);
+  static const _surfaceLow = Color(0xFF15121D);
+  static const _outlineVariant = Color(0xFF38304A);
+  static const _primary = Color(0xFF9333EA);
+  static const _accentText = Color(0xFFD8B4FE);
+  static const _onSurfaceVariant = Color(0xFFB2ACC2);
 
   int _locationToIndex(BuildContext context) {
     final location = GoRouterState.of(context).uri.path;
@@ -36,7 +36,7 @@ class ShellScreen extends ConsumerWidget {
     final currentIndex = _locationToIndex(context);
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0C0C0E),
+      backgroundColor: const Color(0xFF0D0B12),
       extendBody: true,
       body: child,
       bottomNavigationBar: ClipRect(
