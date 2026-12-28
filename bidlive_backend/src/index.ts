@@ -4,6 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import bcrypt from 'bcryptjs';
+import { OAuth2Client } from 'google-auth-library';
 import { WebSocketServer, WebSocket } from 'ws';
 import { pool } from './db';
 import { AuthRequest, requireAdmin, requireAuth, signToken } from './auth';
@@ -32,6 +33,11 @@ wss.on('connection', (socket) => {
 
 const PUBLIC_USER_COLS =
   'id, name, email, role, wallet_balance, fcm_token, avatar_url, created_at';
+
+const GOOGLE_CLIENT_ID =
+  process.env.GOOGLE_CLIENT_ID ||
+  '658694783987-teo4alpqaksvnbj00hnbmfpemh7q04t3.apps.googleusercontent.com';
+const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 // ─── Health ──────────────────────────────────────────────────────────────────
 
@@ -128,6 +134,92 @@ app.post('/auth/login', async (req, res) => {
   } catch (err) {
     console.error('POST /auth/login error:', err);
     res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+app.post('/auth/google', async (req, res) => {
+  const { idToken, accessToken } = req.body;
+  if (!idToken && !accessToken) {
+    res.status(400).json({ error: 'Google idToken or accessToken is required' });
+    return;
+  }
+
+  try {
+    let email: string | undefined;
+    let name: string | undefined;
+    let picture: string | null = null;
+
+    if (idToken) {
+      const ticket = await googleClient.verifyIdToken({
+        idToken: String(idToken),
+        audience: GOOGLE_CLIENT_ID,
+      });
+      const payload = ticket.getPayload();
+      email = payload?.email;
+      name = payload?.name;
+      picture = payload?.picture ?? null;
+    } else if (accessToken) {
+      const infoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${String(accessToken)}` },
+      });
+      if (!infoRes.ok) {
+        res.status(401).json({ error: 'Invalid Google access token' });
+        return;
+      }
+      const info = (await infoRes.json()) as {
+        email?: string;
+        name?: string;
+        picture?: string;
+      };
+      email = info.email;
+      name = info.name;
+      picture = info.picture ?? null;
+    }
+
+    if (!email) {
+      res.status(401).json({ error: 'Unable to retrieve email from Google' });
+      return;
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const displayName = (name || normalizedEmail.split('@')[0]).trim();
+
+    const existing = await pool.query(
+      `SELECT ${PUBLIC_USER_COLS} FROM users WHERE email = $1`,
+      [normalizedEmail]
+    );
+
+    let user;
+    if ((existing.rowCount ?? 0) > 0) {
+      const updated = await pool.query(
+        `UPDATE users
+         SET avatar_url = COALESCE(avatar_url, $1)
+         WHERE email = $2
+         RETURNING ${PUBLIC_USER_COLS}`,
+        [picture, normalizedEmail]
+      );
+      user = updated.rows[0];
+    } else {
+      const id = crypto.randomUUID();
+      const inserted = await pool.query(
+        `INSERT INTO users (id, name, email, role, wallet_balance, avatar_url)
+         VALUES ($1, $2, $3, 'user', 0.00, $4)
+         RETURNING ${PUBLIC_USER_COLS}`,
+        [id, displayName, normalizedEmail, picture]
+      );
+      user = inserted.rows[0];
+    }
+
+    const token = signToken({
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+    });
+    res.json({ token, user });
+  } catch (err) {
+    console.error('POST /auth/google error:', err);
+    res.status(401).json({ error: 'Google Sign-In verification failed' });
   }
 });
 
