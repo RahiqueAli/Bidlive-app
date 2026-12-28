@@ -25,9 +25,23 @@ app.get('/assets/.env', (req, res) => {
   );
 });
 
-app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use(
+  express.static(path.join(__dirname, '..', 'public'), {
+    setHeaders: (res, filePath) => {
+      if (
+        filePath.endsWith('index.html') ||
+        filePath.endsWith('flutter_service_worker.js') ||
+        filePath.endsWith('flutter_bootstrap.js') ||
+        filePath.endsWith('main.dart.js')
+      ) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+    },
+  })
+);
 
 app.get(['/', '/demo.html'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
