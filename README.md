@@ -17,15 +17,9 @@ A cross-platform live auction platform built with **Flutter** and **Firebase** �
 <br />
 
 <p align="center">
-  <a href="https://github.com/RahiqueAli/bidlive-app">
-    <img src="https://img.shields.io/badge/REPOSITORY-BIDLIVE--APP-181717?style=for-the-badge&logo=github&logoColor=white&labelColor=0d1117&color=6d28d9" alt="BidLive Repository" />
-  </a>
-  <a href="https://github.com/RahiqueAli/bidlive-app/releases/latest">
-    <img src="https://img.shields.io/badge/APK_DOWNLOAD-ANDROID-181717?style=for-the-badge&logo=android&logoColor=white&labelColor=0d1117&color=6d28d9" alt="Download BidLive APK" />
-  </a>
-  <a href="https://bidlive-backend.onrender.com/auctions">
-    <img src="https://img.shields.io/badge/LIVE_DEMO-ONRENDER.COM-181717?style=for-the-badge&logo=render&logoColor=white&labelColor=0d1117&color=6d28d9" alt="BidLive Live Demo" />
-  </a>
+  <a href="https://github.com/RahiqueAli/bidlive-app"><img src="https://img.shields.io/badge/Repository-BidLive-351669?style=for-the-badge&amp;logo=github&amp;logoColor=white&amp;labelColor=100620" alt="Repository — BidLive"></a>
+  <a href="https://github.com/RahiqueAli/bidlive-app/releases/latest"><img src="https://img.shields.io/badge/APK%20Download-Android-351669?style=for-the-badge&amp;logo=android&amp;logoColor=white&amp;labelColor=100620" alt="APK Download — Android"></a>
+  <a href="https://bidlive-backend.onrender.com/auctions"><img src="https://img.shields.io/badge/Live%20Demo-onrender.com-351669?style=for-the-badge&amp;logo=render&amp;logoColor=white&amp;labelColor=100620" alt="Live demo — onrender.com"></a>
 </p>
 
 [Features](#-features) • [Architecture](#-architecture) • [Getting Started](#-getting-started) • [Project Structure](#-project-structure) • [Roadmap](#-roadmap)
