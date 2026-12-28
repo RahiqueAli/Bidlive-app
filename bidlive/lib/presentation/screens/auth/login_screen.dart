@@ -149,9 +149,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // Atmospheric refractive backdrop
-            Image.network(
-              'https://lh3.googleusercontent.com/aida/ALJJyrB_nPnHPWth5Wy8_MbibNexlsmUhjgKoqteCZC61Mq0uMQzKxaN5ve4rN2sEObV_QPHxavS6dmgwEV82RvbqPssnMjXPSvyzuXuRNcUkLHw6Scy1dpfCUQTzASCkaKv9Jk7rRzsUuOj3UnAiRNnv4uRSn8qw6n1-kSufru3CyKp0byoCZSILFAg-mG00h6_CYP76ynLz83Q5jsrNNPSLoZzttMNpsgcaV384mP7GHYfWzC6WEBlF0gISAiswua2Cms',
+            // Atmospheric refractive backdrop (bundled locally to avoid Web CORS)
+            Image.asset(
+              'assets/images/glass_studio_backdrop.jpg',
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
                 decoration: const BoxDecoration(
