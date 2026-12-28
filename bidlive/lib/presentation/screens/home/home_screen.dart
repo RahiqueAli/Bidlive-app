@@ -1,845 +1,1326 @@
 // lib/presentation/screens/home/home_screen.dart
 
+import 'dart:ui';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_constants.dart';
-import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/bid_rules.dart';
 import '../../../domain/entities/auction_entity.dart';
+import '../../../domain/entities/bid_entity.dart';
 import '../../providers/app_providers.dart';
 import '../../widgets/auction_card.dart';
 import '../../widgets/countdown_timer.dart';
 import '../../widgets/skeleton_card.dart';
 
-class HomeScreen extends ConsumerWidget {
+class _Palette {
+  static const primary = Color(0xFFB45309);
+  static const accent = Color(0xFFF59E0B);
+  static const accentText = Color(0xFFFBBF24);
+  static const primaryContainer = Color(0xFF78350F);
+  static const onPrimaryContainer = Color(0xFFFEF3C7);
+  static const secondary = Color(0xFF047857);
+  static const secondaryContainer = Color(0xFFD1FAE5);
+  static const liveEmerald = Color(0xFF34D399);
+  static const surface = Color(0xFF0C0C0E);
+  static const surfaceLow = Color(0xFF141418);
+  static const surfaceContainer = Color(0xFF1C1C22);
+  static const surfaceHigh = Color(0xFF26262F);
+  static const onSurface = Color(0xFFF8FAFC);
+  static const onSurfaceVariant = Color(0xFFA8A8B3);
+  static const outlineVariant = Color(0xFF32323E);
+}
+
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  final _searchCtrl = TextEditingController();
+  String _searchText = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<AuctionEntity> _applyFilterAndSort(
+    List<AuctionEntity> auctions,
+    String sortBy,
+  ) {
+    final q = _searchText.trim().toLowerCase();
+    var list = q.isEmpty
+        ? List<AuctionEntity>.from(auctions)
+        : auctions.where((a) {
+            return a.title.toLowerCase().contains(q) ||
+                a.description.toLowerCase().contains(q) ||
+                a.category.toLowerCase().contains(q);
+          }).toList();
+
+    switch (sortBy) {
+      case 'highest_bid':
+        list.sort((a, b) => b.currentBid.compareTo(a.currentBid));
+        break;
+      case 'most_bids':
+        list.sort((a, b) => b.bidCount.compareTo(a.bidCount));
+        break;
+      case 'ending_soon':
+      default:
+        list.sort((a, b) => a.endTime.compareTo(b.endTime));
+        break;
+    }
+    return list;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider).value;
     final selectedCategory = ref.watch(selectedCategoryProvider);
     final selectedSort = ref.watch(homeSortProvider);
     final auctionsAsync = ref.watch(liveAuctionsProvider(selectedCategory));
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isDesktop = screenWidth >= 900;
+
+    final gridCols = screenWidth >= 1150
+        ? 4
+        : screenWidth >= 820
+            ? 3
+            : screenWidth >= 540
+                ? 2
+                : 1;
 
     return Scaffold(
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: () async {
-            await ref.read(auctionRepositoryProvider).syncExpiredAuctions();
-            ref.invalidate(liveAuctionsProvider(selectedCategory));
-          },
-          child: CustomScrollView(
-            slivers: [
-              // App bar
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                  child: Row(
-                    children: [
-                      Image.asset(
-                        'assets/images/app_logo.png',
-                        width: 40,
-                        height: 40,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Hello, ${user?.name.split(' ').first ?? 'Bidder'} 👋',
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                            Text(
-                              'Find your next win',
-                              style: Theme.of(context).textTheme.headlineLarge,
-                            ),
-                          ],
-                        ),
-                      ),
-                      // Search button
-                      IconButton(
-                        icon: const Icon(Icons.search),
-                        tooltip: 'Search auctions',
-                        onPressed: () => context.push('/explore'),
-                      ),
-                      const SizedBox(width: 4),
-                      // Wallet button
-                      GestureDetector(
-                        onTap: () => context.push('/wallet'),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryOrange.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.account_balance_wallet_outlined,
-                                  color: AppTheme.primaryOrange, size: 18),
-                              const SizedBox(width: 6),
-                              Text('\$${(user?.walletBalance ?? 0).toStringAsFixed(0)}',
-                                  style: const TextStyle(
-                                      color: AppTheme.primaryOrange,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ).animate().fadeIn(duration: 400.ms),
-                ),
+      backgroundColor: _Palette.surface,
+      body: Stack(
+        children: [
+          // Ambient background glow orbs
+          const Positioned.fill(child: _AmbientBackdrop()),
+
+          Column(
+            children: [
+              // Sticky Frosted Top Navigation Shell
+              _TopNavBar(
+                searchController: _searchCtrl,
+                onSearchChanged: (v) => setState(() => _searchText = v),
+                onSearchSubmitted: () {
+                  final q = _searchCtrl.text.trim();
+                  if (q.isNotEmpty) {
+                    ref.read(searchQueryProvider.notifier).state = q;
+                    context.push('/explore');
+                  }
+                },
+                walletBalance: user?.walletBalance ?? 0.0,
+                userName: user?.name ?? 'Bidder',
+                avatarUrl: user?.avatarUrl,
+                showInlineSearch: isDesktop,
               ),
 
-              // Hero spotlight banner + "On The Block" featured lot
-              SliverToBoxAdapter(
-                child: auctionsAsync.when(
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => const SizedBox.shrink(),
-                  data: (auctions) => _DashboardSpotlight(
-                    auctions: auctions,
-                    walletBalance: user?.walletBalance ?? 0.0,
-                    currentUserId: user?.uid,
-                  ),
-                ),
-              ),
-
-              // Dashboard Quick-Explore Options
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _QuickActionPill(
-                          icon: Icons.explore_outlined,
-                          label: 'Explore & Filter',
-                          onTap: () => context.push('/explore'),
-                        ),
-                        _QuickActionPill(
-                          icon: Icons.gavel_outlined,
-                          label: 'My Bids',
-                          onTap: () => context.go('/my-bids'),
-                        ),
-                        _QuickActionPill(
-                          icon: Icons.favorite_outline,
-                          label: 'Watchlist',
-                          onTap: () => context.push('/watchlist'),
-                        ),
-                        _QuickActionPill(
-                          icon: Icons.account_balance_wallet_outlined,
-                          label: 'Top Up Purse',
-                          onTap: () => context.push('/wallet'),
-                        ),
-                        _QuickActionPill(
-                          icon: Icons.trending_up,
-                          label: 'IPL Bid Ladder',
-                          onTap: () => _showIplRulesSheet(context),
-                        ),
-                        _QuickActionPill(
-                          icon: Icons.add_circle_outline,
-                          label: 'Sell Item',
-                          onTap: () => context.push('/create-auction'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-              // Dashboard KPI Summary Strip
-              SliverToBoxAdapter(
-                child: auctionsAsync.when(
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => const SizedBox.shrink(),
-                  data: (auctions) {
-                    final totalBids = auctions.fold<int>(0, (s, a) => s + a.bidCount);
-                    final highestBid = auctions.isEmpty
-                        ? 0.0
-                        : auctions.map((a) => a.currentBid).reduce((a, b) => a > b ? a : b);
-                    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _KpiTile(
-                              label: 'Live Lots',
-                              value: '${auctions.length}',
-                              icon: Icons.gavel,
-                              color: AppTheme.primaryOrange,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _KpiTile(
-                              label: 'Total Bids',
-                              value: '$totalBids',
-                              icon: Icons.bolt,
-                              color: AppTheme.warning,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _KpiTile(
-                              label: 'Top Lot',
-                              value: currency.format(highestBid),
-                              icon: Icons.emoji_events_outlined,
-                              color: AppTheme.success,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
+              // Scrollable Main Feed
+              Expanded(
+                child: RefreshIndicator(
+                  color: _Palette.accent,
+                  backgroundColor: _Palette.surfaceContainer,
+                  onRefresh: () async {
+                    await ref
+                        .read(auctionRepositoryProvider)
+                        .syncExpiredAuctions();
+                    ref.invalidate(liveAuctionsProvider(selectedCategory));
                   },
-                ),
-              ),
+                  child: CustomScrollView(
+                    slivers: [
+                      // Featured Hero Strip
+                      SliverToBoxAdapter(
+                        child: auctionsAsync.when(
+                          loading: () => const SizedBox(height: 16),
+                          error: (_, __) => const SizedBox(height: 16),
+                          data: (auctions) {
+                            if (auctions.isEmpty) {
+                              return const SizedBox(height: 16);
+                            }
+                            final featured = auctions.reduce(
+                              (a, b) => a.currentBid >= b.currentBid ? a : b,
+                            );
+                            return _PageContainer(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                              child: _FeaturedHeroStrip(
+                                auction: featured,
+                                isWide: isDesktop,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
 
-              // Recently Viewed strip (eBay-style)
-              SliverToBoxAdapter(
-                child: auctionsAsync.when(
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => const SizedBox.shrink(),
-                  data: (auctions) {
-                    final recentIds = ref.watch(recentlyViewedIdsProvider);
-                    final byId = {for (final a in auctions) a.auctionId: a};
-                    final recent = recentIds
-                        .map((id) => byId[id])
-                        .whereType<AuctionEntity>()
-                        .toList();
-                    if (recent.isEmpty) return const SizedBox.shrink();
-                    final currency =
-                        NumberFormat.currency(symbol: '\$', decimalDigits: 0);
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-                          child: Text(
-                            'Recently Viewed',
-                            style: Theme.of(context).textTheme.titleLarge,
+                      // Marketplace Pulse Strip (4 KPI tiles)
+                      SliverToBoxAdapter(
+                        child: auctionsAsync.when(
+                          loading: () => const SizedBox.shrink(),
+                          error: (_, __) => const SizedBox.shrink(),
+                          data: (auctions) => _PageContainer(
+                            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                            child: _MarketplacePulseStrip(
+                              auctions: auctions,
+                              isWide: screenWidth >= 760,
+                            ),
                           ),
                         ),
-                        SizedBox(
-                          height: 82,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            itemCount: recent.length,
-                            separatorBuilder: (_, __) => const SizedBox(width: 10),
-                            itemBuilder: (_, i) {
-                              final item = recent[i];
-                              return GestureDetector(
-                                onTap: () =>
-                                    context.push('/auction/${item.auctionId}'),
-                                child: Container(
-                                  width: 210,
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context).cardTheme.color,
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: Theme.of(context)
-                                          .dividerColor
-                                          .withOpacity(0.14),
-                                    ),
-                                  ),
-                                  child: Row(
+                      ),
+
+                      // Category Filter Header + Chips
+                      SliverToBoxAdapter(
+                        child: _PageContainer(
+                          padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Row(
                                     children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(10),
-                                        child: Image.network(
-                                          item.thumbnailUrl,
-                                          width: 60,
-                                          height: 60,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Container(
-                                            width: 60,
-                                            height: 60,
-                                            color: Colors.grey[200],
-                                            child: const Icon(Icons.gavel,
-                                                size: 18),
-                                          ),
+                                      const Text(
+                                        'Live Auctions',
+                                        style: TextStyle(
+                                          color: _Palette.onSurface,
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -0.3,
                                         ),
                                       ),
                                       const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Text(
-                                              item.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                      auctionsAsync.maybeWhen(
+                                        data: (list) {
+                                          final count = _applyFilterAndSort(
+                                            list,
+                                            selectedSort,
+                                          ).length;
+                                          return Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: _Palette.surfaceHigh,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              '$count ${count == 1 ? 'lot' : 'lots'}',
                                               style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
+                                                color:
+                                                    _Palette.onSurfaceVariant,
                                                 fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
                                               ),
                                             ),
-                                            const SizedBox(height: 4),
+                                          );
+                                        },
+                                        orElse: () => const SizedBox.shrink(),
+                                      ),
+                                    ],
+                                  ),
+                                  Row(
+                                    children: [
+                                      if (screenWidth >= 560)
+                                        _SortDropdown(
+                                          value: selectedSort,
+                                          onChanged: (v) => ref
+                                              .read(homeSortProvider.notifier)
+                                              .state = v,
+                                        ),
+                                      const SizedBox(width: 12),
+                                      GestureDetector(
+                                        onTap: () => context.push('/explore'),
+                                        child: const Row(
+                                          children: [
                                             Text(
-                                              currency.format(item.currentBid),
-                                              style: const TextStyle(
-                                                color: AppTheme.primaryOrange,
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 13,
+                                              'Explore All',
+                                              style: TextStyle(
+                                                color: _Palette.accentText,
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
                                               ),
+                                            ),
+                                            SizedBox(width: 4),
+                                            Icon(
+                                              Icons.arrow_forward_rounded,
+                                              size: 16,
+                                              color: _Palette.accentText,
                                             ),
                                           ],
                                         ),
                                       ),
                                     ],
                                   ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              SizedBox(
+                                height: 38,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: AppConstants.categories.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (_, i) {
+                                    final cat = AppConstants.categories[i];
+                                    final isSelected = cat == selectedCategory;
+                                    return GestureDetector(
+                                      onTap: () => ref
+                                          .read(
+                                              selectedCategoryProvider.notifier)
+                                          .state = cat,
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 140),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 16),
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? _Palette.primary
+                                              : _Palette.surfaceContainer
+                                                  .withValues(alpha: 0.78),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          border: isSelected
+                                              ? null
+                                              : Border.all(
+                                                  color:
+                                                      _Palette.outlineVariant,
+                                                ),
+                                        ),
+                                        child: Text(
+                                          cat,
+                                          style: TextStyle(
+                                            color: isSelected
+                                                ? Colors.white
+                                                : _Palette.onSurfaceVariant,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
-                              );
-                            },
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                    );
-                  },
-                ),
-              ),
+                      ),
 
-              // Category chips
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 54,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                    itemCount: AppConstants.categories.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, i) {
-                      final cat = AppConstants.categories[i];
-                      final isSelected = selectedCategory == cat;
-                      return ChoiceChip(
-                        label: Text(cat),
-                        selected: isSelected,
-                        onSelected: (_) => ref
-                            .read(selectedCategoryProvider.notifier)
-                            .state = cat,
-                        selectedColor: AppTheme.primaryOrange,
-                        labelStyle: TextStyle(
-                          color: isSelected 
-                              ? Colors.white 
-                              : Theme.of(context).textTheme.bodyMedium?.color,
-                          fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                      // Auction Card Grid
+                      auctionsAsync.when(
+                        loading: () => SliverToBoxAdapter(
+                          child: _PageContainer(
+                            padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+                            child: GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: gridCols,
+                                crossAxisSpacing: 18,
+                                mainAxisSpacing: 18,
+                                mainAxisExtent: 340,
+                              ),
+                              itemCount: 8,
+                              itemBuilder: (_, __) => const SkeletonCard(),
+                            ),
+                          ),
                         ),
-                      );
-                    },
-                  ),
-                ).animate().fadeIn(delay: 150.ms),
-              ),
-
-              // Sort pills (Ending Soon, Most Bids, High -> Low, Low -> High)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final opt in const [
-                          {'id': 'ending_soon', 'label': '⏱ Ending Soon'},
-                          {'id': 'most_bids', 'label': '🔥 Most Bids'},
-                          {'id': 'price_high', 'label': '💎 Price: High → Low'},
-                          {'id': 'price_low', 'label': '🏷 Price: Low → High'},
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(opt['label']!, style: const TextStyle(fontSize: 12)),
-                              selected: selectedSort == opt['id'],
-                              onSelected: (_) => ref
-                                  .read(homeSortProvider.notifier)
-                                  .state = opt['id']!,
-                              selectedColor: const Color(0xFF1A1210),
-                              labelStyle: TextStyle(
-                                color: selectedSort == opt['id']
-                                    ? Colors.white
-                                    : Theme.of(context).textTheme.bodyMedium?.color,
-                                fontWeight: selectedSort == opt['id']
-                                    ? FontWeight.w600
-                                    : FontWeight.normal,
+                        error: (e, _) => SliverToBoxAdapter(
+                          child: _PageContainer(
+                            padding: const EdgeInsets.all(40),
+                            child: Center(
+                              child: Text(
+                                'Failed to load auctions: $e',
+                                style: const TextStyle(
+                                  color: _Palette.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-              // Section header
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Live Auctions',
-                          style: Theme.of(context).textTheme.headlineMedium),
-                      auctionsAsync.when(
-                        data: (list) => Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: AppTheme.error.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(children: [
-                            const Icon(Icons.circle, color: AppTheme.error, size: 8),
-                            const SizedBox(width: 4),
-                            Text('${list.length} live',
-                                style: const TextStyle(
-                                    color: AppTheme.error, fontWeight: FontWeight.w600, fontSize: 12)),
-                          ]),
                         ),
-                        loading: () => const SizedBox(),
-                        error: (_, __) => const SizedBox(),
+                        data: (auctions) {
+                          final filtered =
+                              _applyFilterAndSort(auctions, selectedSort);
+                          if (filtered.isEmpty) {
+                            return SliverToBoxAdapter(
+                              child: _PageContainer(
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 24, 20, 110),
+                                child: Container(
+                                  padding: const EdgeInsets.all(40),
+                                  decoration: BoxDecoration(
+                                    color: _Palette.surfaceContainer
+                                        .withValues(alpha: 0.7),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                        color: _Palette.outlineVariant),
+                                  ),
+                                  child: const Column(
+                                    children: [
+                                      Icon(Icons.gavel_rounded,
+                                          size: 40,
+                                          color: _Palette.onSurfaceVariant),
+                                      SizedBox(height: 12),
+                                      Text(
+                                        'No live auctions match this filter.',
+                                        style: TextStyle(
+                                          color: _Palette.onSurface,
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+
+                          return SliverToBoxAdapter(
+                            child: _PageContainer(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 0, 20, 108),
+                              child: GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: gridCols,
+                                  crossAxisSpacing: 18,
+                                  mainAxisSpacing: 18,
+                                  mainAxisExtent: gridCols == 1 ? 375 : 338,
+                                ),
+                                itemCount: filtered.length,
+                                itemBuilder: (_, i) => AuctionCard(
+                                  auction: filtered[i],
+                                  index: i,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
                 ),
               ),
-
-              // Auction grid
-              auctionsAsync.when(
-                loading: () => SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  sliver: SliverGrid(
-                    delegate: SliverChildBuilderDelegate(
-                      (_, __) => const SkeletonCard(),
-                      childCount: 6,
-                    ),
-                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 260,
-                      crossAxisSpacing: 14,
-                      mainAxisSpacing: 14,
-                      mainAxisExtent: 312,
-                    ),
-                  ),
-                ),
-                error: (e, _) => SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(40),
-                    child: Column(
-                      children: [
-                        const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-                        const SizedBox(height: 12),
-                        Text('Failed to load auctions',
-                            style: Theme.of(context).textTheme.bodyMedium),
-                      ],
-                    ),
-                  ),
-                ),
-                data: (auctions) => auctions.isEmpty
-                    ? SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.all(40),
-                          child: Column(
-                            children: [
-                              const Icon(Icons.gavel, size: 64, color: Colors.grey),
-                              const SizedBox(height: 16),
-                              Text('No live auctions in this category',
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                  textAlign: TextAlign.center),
-                            ],
-                          ),
-                        ),
-                      )
-                    : SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                        sliver: Builder(
-                          builder: (context) {
-                            final sorted = [...auctions];
-                            switch (selectedSort) {
-                              case 'most_bids':
-                                sorted.sort((a, b) => b.bidCount.compareTo(a.bidCount));
-                                break;
-                              case 'price_high':
-                                sorted.sort((a, b) => b.currentBid.compareTo(a.currentBid));
-                                break;
-                              case 'price_low':
-                                sorted.sort((a, b) => a.currentBid.compareTo(b.currentBid));
-                                break;
-                              default:
-                                sorted.sort((a, b) => a.endTime.compareTo(b.endTime));
-                            }
-                            return SliverGrid(
-                              delegate: SliverChildBuilderDelegate(
-                                (_, i) => AuctionCard(auction: sorted[i], index: i),
-                                childCount: sorted.length,
-                              ),
-                              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 260,
-                                crossAxisSpacing: 14,
-                                mainAxisSpacing: 14,
-                                mainAxisExtent: 312,
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-              ),
             ],
           ),
-        ),
+        ],
       ),
-
-      // FAB for sellers to create auction
-      floatingActionButton: user != null && user.isSeller
-          ? FloatingActionButton.extended(
-              onPressed: () => context.push('/create-auction'),
-              icon: const Icon(Icons.add),
-              label: const Text('Create Auction'),
-              backgroundColor: AppTheme.primaryOrange,
-            ).animate().scale(delay: 500.ms, curve: Curves.elasticOut)
-          : null,
     );
   }
 }
 
-class _QuickActionPill extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
+class _PageContainer extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
 
-  const _QuickActionPill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
+  const _PageContainer({
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(horizontal: 20),
   });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 10),
-      child: ActionChip(
-        avatar: Icon(icon, size: 16, color: AppTheme.primaryOrange),
-        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-        onPressed: onTap,
-        backgroundColor: Theme.of(context).cardTheme.color,
-        side: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.18)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1280),
+        child: Padding(padding: padding, child: child),
       ),
     );
   }
 }
 
-class _DashboardSpotlight extends ConsumerWidget {
-  final List<AuctionEntity> auctions;
-  final double walletBalance;
-  final String? currentUserId;
+class _AmbientBackdrop extends StatelessWidget {
+  const _AmbientBackdrop();
 
-  const _DashboardSpotlight({
-    required this.auctions,
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Stack(
+        children: [
+          Container(color: _Palette.surface),
+          Positioned(
+            top: -180,
+            left: -140,
+            child: Container(
+              width: 560,
+              height: 560,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    _Palette.primary.withValues(alpha: 0.22),
+                    _Palette.accent.withValues(alpha: 0.06),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -180,
+            right: -140,
+            child: Container(
+              width: 580,
+              height: 580,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    _Palette.secondary.withValues(alpha: 0.28),
+                    _Palette.liveEmerald.withValues(alpha: 0.08),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TopNavBar extends StatelessWidget {
+  final TextEditingController searchController;
+  final ValueChanged<String> onSearchChanged;
+  final VoidCallback onSearchSubmitted;
+  final double walletBalance;
+  final String userName;
+  final String? avatarUrl;
+  final bool showInlineSearch;
+
+  const _TopNavBar({
+    required this.searchController,
+    required this.onSearchChanged,
+    required this.onSearchSubmitted,
     required this.walletBalance,
-    required this.currentUserId,
+    required this.userName,
+    this.avatarUrl,
+    required this.showInlineSearch,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 2);
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          decoration: BoxDecoration(
+            color: _Palette.surfaceLow.withValues(alpha: 0.84),
+            border: const Border(
+              bottom: BorderSide(color: _Palette.outlineVariant, width: 1),
+            ),
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1280),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                  child: Row(
+                    children: [
+                      // Brand logo (original app_logo.png preserved)
+                      GestureDetector(
+                        onTap: () => context.go('/'),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 36,
+                              height: 36,
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: _Palette.surfaceContainer,
+                                borderRadius: BorderRadius.circular(8),
+                                border:
+                                    Border.all(color: _Palette.outlineVariant),
+                              ),
+                              child: Image.asset(
+                                'assets/images/app_logo.png',
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Text(
+                              'BidLive',
+                              style: TextStyle(
+                                color: _Palette.onSurface,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      if (showInlineSearch) ...[
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 560),
+                            child: TextField(
+                              controller: searchController,
+                              onChanged: onSearchChanged,
+                              onSubmitted: (_) => onSearchSubmitted(),
+                              style: const TextStyle(
+                                color: _Palette.onSurface,
+                                fontSize: 14,
+                              ),
+                              decoration: InputDecoration(
+                                hintText:
+                                    'Search watches, cameras, fine art, vehicles...',
+                                hintStyle: const TextStyle(
+                                  color: _Palette.onSurfaceVariant,
+                                  fontSize: 14,
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.search_rounded,
+                                  color: _Palette.onSurfaceVariant,
+                                  size: 20,
+                                ),
+                                filled: true,
+                                fillColor: _Palette.surfaceContainer
+                                    .withValues(alpha: 0.78),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 12),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(
+                                      color: _Palette.outlineVariant),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(
+                                      color: _Palette.outlineVariant),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(
+                                      color: _Palette.accent, width: 1.2),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ] else
+                        const Spacer(),
+
+                      const SizedBox(width: 12),
+
+                      if (!showInlineSearch)
+                        IconButton(
+                          icon: const Icon(Icons.search_rounded,
+                              color: _Palette.onSurface),
+                          onPressed: () => context.push('/explore'),
+                        ),
+
+                      if (MediaQuery.sizeOf(context).width >= 600) ...[
+                        ElevatedButton.icon(
+                          onPressed: () => context.push('/create-auction'),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Sell'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _Palette.primary,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            textStyle: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+
+                      // Wallet pill
+                      GestureDetector(
+                        onTap: () => context.push('/wallet'),
+                        child: Container(
+                          height: 38,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: _Palette.surfaceContainer
+                                .withValues(alpha: 0.78),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: _Palette.outlineVariant),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.account_balance_wallet_outlined,
+                                color: _Palette.liveEmerald,
+                                size: 16,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                currency.format(walletBalance),
+                                style: const TextStyle(
+                                  color: _Palette.onSurface,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(width: 8),
+
+                      // Notification bell
+                      GestureDetector(
+                        onTap: () => context.go('/notifications'),
+                        child: Stack(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: _Palette.surfaceContainer
+                                    .withValues(alpha: 0.78),
+                                shape: BoxShape.circle,
+                                border:
+                                    Border.all(color: _Palette.outlineVariant),
+                              ),
+                              child: const Icon(
+                                Icons.notifications_outlined,
+                                color: _Palette.onSurface,
+                                size: 19,
+                              ),
+                            ),
+                            Positioned(
+                              top: 7,
+                              right: 8,
+                              child: Container(
+                                width: 7,
+                                height: 7,
+                                decoration: const BoxDecoration(
+                                  color: _Palette.accent,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(width: 8),
+
+                      // Avatar
+                      GestureDetector(
+                        onTap: () => context.go('/profile'),
+                        child: CircleAvatar(
+                          radius: 18,
+                          backgroundColor: _Palette.primaryContainer,
+                          backgroundImage:
+                              (avatarUrl != null && avatarUrl!.isNotEmpty)
+                                  ? NetworkImage(avatarUrl!)
+                                  : null,
+                          child: (avatarUrl == null || avatarUrl!.isEmpty)
+                              ? Text(
+                                  userName.isNotEmpty
+                                      ? userName[0].toUpperCase()
+                                      : 'B',
+                                  style: const TextStyle(
+                                    color: _Palette.onPrimaryContainer,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FeaturedHeroStrip extends ConsumerWidget {
+  final AuctionEntity auction;
+  final bool isWide;
+
+  const _FeaturedHeroStrip({
+    required this.auction,
+    required this.isWide,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
-    final liveList = auctions.where((a) => a.isLive).toList();
-    if (liveList.isEmpty) return const SizedBox.shrink();
+    final bidsAsync = ref.watch(auctionBidsProvider(auction.auctionId));
+    final nextMin = auction.currentBid + BidRules.nextIncrement(auction.currentBid);
 
-    liveList.sort((a, b) => b.bidCount.compareTo(a.bidCount));
-    final featured = liveList.first;
-    final nextBid = BidRules.minimumNextBid(featured.currentBid);
-    final step = BidRules.nextIncrement(featured.currentBid);
-    final isSeller = currentUserId != null && currentUserId == featured.sellerId;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-      child: GestureDetector(
-        onTap: () => context.push('/auction/${featured.auctionId}'),
-        child: Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF1A1210), Color(0xFF331D15), Color(0xFFFF5500)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: [
-              BoxShadow(
-                color: AppTheme.primaryOrange.withOpacity(0.28),
-                blurRadius: 20,
-                offset: const Offset(0, 10),
+    final leftContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: _Palette.secondary,
+                borderRadius: BorderRadius.circular(999),
               ),
-            ],
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(
+                    radius: 3.5,
+                    backgroundColor: _Palette.secondaryContainer,
+                  ),
+                  SizedBox(width: 6),
+                  Text(
+                    'LIVE FEATURED LOT',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: _Palette.surfaceContainer.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: _Palette.outlineVariant),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.schedule_rounded,
+                      size: 14, color: _Palette.liveEmerald),
+                  const SizedBox(width: 5),
+                  CountdownTimer(
+                    endTime: auction.endTime,
+                    compact: true,
+                    style: const TextStyle(
+                      color: _Palette.liveEmerald,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: _Palette.surfaceContainer.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: _Palette.outlineVariant),
+              ),
+              child: Text(
+                auction.reserveMet ? 'Reserve Met' : 'No Reserve',
+                style: const TextStyle(
+                  color: _Palette.onSurface,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Text(
+          auction.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: _Palette.onSurface,
+            fontSize: isWide ? 36 : 26,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.7,
+            height: 1.15,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          auction.description,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: _Palette.onSurfaceVariant,
+            fontSize: 14,
+            height: 1.45,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 20,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Current Bid (${auction.bidCount} bids)',
+                  style: const TextStyle(
+                    color: _Palette.onSurfaceVariant,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  currency.format(auction.currentBid),
+                  style: const TextStyle(
+                    color: _Palette.accentText,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ElevatedButton.icon(
+                  onPressed: () =>
+                      context.push('/auction/${auction.auctionId}'),
+                  icon: const Text('Bid Now'),
+                  label: const Icon(Icons.arrow_forward_rounded, size: 18),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _Palette.primary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      context.push('/auction/${auction.auctionId}'),
+                  icon: const Icon(Icons.visibility_outlined, size: 18),
+                  label: const Text('Inspect Lot'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor:
+                        _Palette.surfaceContainer.withValues(alpha: 0.78),
+                    foregroundColor: _Palette.onSurface,
+                    side: const BorderSide(color: _Palette.outlineVariant),
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final rightPanel = ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: _Palette.surfaceLow.withValues(alpha: 0.82),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _Palette.outlineVariant),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '🔥 ON THE BLOCK • ${liveList.length} LIVE LOTS',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.7,
-                      ),
+              Container(
+                padding: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: _Palette.outlineVariant.withValues(alpha: 0.6),
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.35),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      'Purse: ${currency.format(walletBalance)}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Live Bid Activity',
+                      style: TextStyle(
+                        color: _Palette.onSurface,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
-                ],
+                    Text(
+                      'Next min: ${currency.format(nextMin)}',
+                      style: const TextStyle(
+                        color: _Palette.liveEmerald,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 14),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: Image.network(
-                      featured.thumbnailUrl,
-                      width: 92,
-                      height: 92,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        width: 92,
-                        height: 92,
-                        color: Colors.black26,
-                        child: const Icon(Icons.gavel, color: Colors.white70),
-                      ),
-                    ),
+              const SizedBox(height: 10),
+              bidsAsync.when(
+                loading: () => const Text(
+                  'Loading live bids...',
+                  style: TextStyle(
+                    color: _Palette.onSurfaceVariant,
+                    fontSize: 13,
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          featured.title,
-                          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                ),
+                error: (_, __) => const Text(
+                  'Unable to load bid history',
+                  style: TextStyle(
+                    color: _Palette.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+                data: (rawBids) {
+                  final bids = rawBids.whereType<BidEntity>().take(3).toList();
+                  if (bids.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'No bids yet — be the first to open this lot!',
+                        style: TextStyle(
+                          color: _Palette.onSurfaceVariant,
+                          fontSize: 13,
                         ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            _SpecTag(featured.category),
-                            _SpecTag(featured.conditionLabel),
-                            _SpecTag('${featured.bidCount} bids'),
-                            _SpecTag(featured.reserveMet ? 'Reserve Met' : 'Reserve Active'),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: bids.asMap().entries.map((entry) {
+                      final i = entry.key;
+                      final b = entry.value;
+                      final initials = b.bidderName.trim().isNotEmpty
+                          ? b.bidderName
+                              .trim()
+                              .split(' ')
+                              .take(2)
+                              .map((w) => w[0].toUpperCase())
+                              .join()
+                          : 'B';
+                      return Padding(
+                        padding: EdgeInsets.only(bottom: i < 2 ? 10 : 0),
+                        child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            Row(
                               children: [
-                                const Text(
-                                  'Current Bid',
-                                  style: TextStyle(color: Colors.white70, fontSize: 11),
+                                CircleAvatar(
+                                  radius: 13,
+                                  backgroundColor: i == 0
+                                      ? _Palette.primaryContainer
+                                      : _Palette.surfaceHigh,
+                                  child: Text(
+                                    initials,
+                                    style: TextStyle(
+                                      color: i == 0
+                                          ? _Palette.onPrimaryContainer
+                                          : _Palette.onSurface,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
-                                  currency.format(featured.currentBid),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
+                                  b.bidderName,
+                                  style: TextStyle(
+                                    color: i == 0
+                                        ? _Palette.onSurface
+                                        : _Palette.onSurfaceVariant,
+                                    fontSize: 13,
+                                    fontWeight: i == 0
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
                                   ),
                                 ),
                               ],
                             ),
-                            CountdownTimer(
-                              endTime: featured.endTime,
-                              compact: true,
-                              style: const TextStyle(
-                                color: Colors.white,
+                            Text(
+                              currency.format(b.amount),
+                              style: TextStyle(
+                                color: i == 0
+                                    ? _Palette.accentText
+                                    : _Palette.onSurface,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  if (!isSeller)
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () async {
-                          if (walletBalance < nextBid) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Purse too low — top up your wallet to raise paddle!'),
-                                backgroundColor: AppTheme.warning,
-                              ),
-                            );
-                            context.push('/wallet');
-                            return;
-                          }
-                          final res = await ref
-                              .read(auctionRepositoryProvider)
-                              .placeBid(featured.auctionId, nextBid);
-                          if (!context.mounted) return;
-                          res.fold(
-                            (f) => ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(f.message), backgroundColor: AppTheme.error),
-                            ),
-                            (_) => ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Paddle raised! Bid ${currency.format(nextBid)} placed! 🔨'),
-                                backgroundColor: AppTheme.success,
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.gavel, size: 16),
-                        label: Text(
-                          'Raise Paddle • ${currency.format(nextBid)} (+${currency.format(step)})',
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: const Color(0xFF1A1210),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          textStyle: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                    ),
-                  if (!isSeller) const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () => context.push('/auction/${featured.auctionId}'),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.white60),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    ),
-                    child: const Text('Specs & Bids', style: TextStyle(fontSize: 12)),
-                  ),
-                ],
+                      );
+                    }).toList(),
+                  );
+                },
               ),
             ],
           ),
         ),
       ),
-    ).animate().fadeIn(delay: 100.ms).slideY(begin: 0.08);
-  }
-}
+    );
 
-class _SpecTag extends StatelessWidget {
-  final String text;
-  const _SpecTag(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.14),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        decoration: BoxDecoration(
+          color: _Palette.surfaceContainer,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _Palette.outlineVariant),
+        ),
+        child: Stack(
+          children: [
+            // Background photo
+            Positioned.fill(
+              child: CachedNetworkImage(
+                imageUrl: auction.thumbnailUrl,
+                fit: BoxFit.cover,
+                errorWidget: (_, __, ___) =>
+                    Container(color: _Palette.surfaceContainer),
+              ),
+            ),
+            // Dark gradient scrim
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      _Palette.surface.withValues(alpha: 0.96),
+                      _Palette.surface.withValues(alpha: 0.88),
+                      _Palette.surface.withValues(alpha: 0.62),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            // Content
+            Padding(
+              padding: EdgeInsets.all(isWide ? 32 : 20),
+              child: isWide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(flex: 7, child: leftContent),
+                        const SizedBox(width: 28),
+                        Expanded(flex: 5, child: rightPanel),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        leftContent,
+                        const SizedBox(height: 18),
+                        rightPanel,
+                      ],
+                    ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _KpiTile extends StatelessWidget {
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color color;
+class _MarketplacePulseStrip extends StatelessWidget {
+  final List<AuctionEntity> auctions;
+  final bool isWide;
 
-  const _KpiTile({
-    required this.label,
-    required this.value,
+  const _MarketplacePulseStrip({
+    required this.auctions,
+    required this.isWide,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final totalBids = auctions.fold<int>(0, (s, a) => s + a.bidCount);
+    final endingUnderHour = auctions
+        .where((a) =>
+            a.isLive &&
+            a.timeRemaining.inSeconds > 0 &&
+            a.timeRemaining.inMinutes <= 60)
+        .length;
+    final topLot = auctions.isEmpty
+        ? 0.0
+        : auctions.map((a) => a.currentBid).reduce((a, b) => a > b ? a : b);
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+
+    final tiles = [
+      _PulseTile(
+        icon: Icons.bolt_rounded,
+        iconColor: _Palette.accentText,
+        value: '${auctions.length}',
+        label: 'Live Auctions',
+      ),
+      _PulseTile(
+        icon: Icons.trending_up_rounded,
+        iconColor: _Palette.liveEmerald,
+        value: '$totalBids',
+        label: 'Total Bids',
+      ),
+      _PulseTile(
+        icon: Icons.timer_outlined,
+        iconColor: _Palette.accentText,
+        value: '$endingUnderHour',
+        label: 'Ending Under 1h',
+      ),
+      _PulseTile(
+        icon: Icons.verified_outlined,
+        iconColor: _Palette.liveEmerald,
+        value: currency.format(topLot),
+        label: 'Top Lot',
+      ),
+    ];
+
+    if (isWide) {
+      return Row(
+        children: [
+          for (var i = 0; i < tiles.length; i++) ...[
+            Expanded(child: tiles[i]),
+            if (i < tiles.length - 1) const SizedBox(width: 14),
+          ],
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(child: tiles[0]),
+            const SizedBox(width: 12),
+            Expanded(child: tiles[1]),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(child: tiles[2]),
+            const SizedBox(width: 12),
+            Expanded(child: tiles[3]),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _PulseTile extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String value;
+  final String label;
+
+  const _PulseTile({
     required this.icon,
-    required this.color,
+    required this.iconColor,
+    required this.value,
+    required this.label,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: Theme.of(context).dividerColor.withOpacity(0.14),
-        ),
+        color: _Palette.surfaceContainer.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _Palette.outlineVariant),
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(6),
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: color.withOpacity(0.12),
+              color: _Palette.surfaceHigh,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(icon, size: 16, color: color),
+            child: Icon(icon, color: iconColor, size: 20),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   value,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontSize: 14, fontWeight: FontWeight.w800),
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _Palette.onSurface,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
                 Text(
                   label,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _Palette.onSurfaceVariant,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ],
             ),
@@ -850,62 +1331,47 @@ class _KpiTile extends StatelessWidget {
   }
 }
 
-void _showIplRulesSheet(BuildContext context) {
-  showModalBottomSheet(
-    context: context,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (ctx) => Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('IPL-Style Bidding Ladder 🔨',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 8),
-          Text(
-            'Bids rise in fixed steps based on the current lot price, with a 30-second anti-sniping extension:',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
-          const _TierRow('Under \$100', '+\$5 per paddle raise'),
-          const _TierRow('\$100 – \$499', '+\$25 per paddle raise'),
-          const _TierRow('\$500 – \$1,999', '+\$50 per paddle raise'),
-          const _TierRow('\$2,000 – \$9,999', '+\$100 per paddle raise'),
-          const _TierRow('\$10,000+', '+\$250 per paddle raise'),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Got It'),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
+class _SortDropdown extends StatelessWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
 
-class _TierRow extends StatelessWidget {
-  final String range;
-  final String step;
-  const _TierRow(this.range, this.step);
+  const _SortDropdown({
+    required this.value,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(range, style: const TextStyle(fontWeight: FontWeight.w600)),
-          Text(step,
-              style: const TextStyle(
-                  color: AppTheme.primaryOrange, fontWeight: FontWeight.w700)),
-        ],
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: _Palette.surfaceContainer.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: _Palette.outlineVariant),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: ['ending_soon', 'highest_bid', 'most_bids'].contains(value)
+              ? value
+              : 'ending_soon',
+          dropdownColor: _Palette.surfaceContainer,
+          icon: const Icon(Icons.keyboard_arrow_down_rounded,
+              size: 16, color: _Palette.onSurfaceVariant),
+          style: const TextStyle(
+            color: _Palette.onSurfaceVariant,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+          items: const [
+            DropdownMenuItem(value: 'ending_soon', child: Text('Ending Soon')),
+            DropdownMenuItem(value: 'highest_bid', child: Text('Highest Bid')),
+            DropdownMenuItem(value: 'most_bids', child: Text('Most Bids')),
+          ],
+          onChanged: (v) {
+            if (v != null) onChanged(v);
+          },
+        ),
       ),
     );
   }
