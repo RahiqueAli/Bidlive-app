@@ -1,44 +1,51 @@
 // lib/main.dart
 
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'core/services/api_client.dart';
 import 'core/services/notification_service.dart';
-import 'firebase_options.dart';
 import 'app/router.dart';
 import 'core/theme/app_theme.dart';
 import 'presentation/providers/app_providers.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await NotificationService().init();
-  final prefs = await SharedPreferences.getInstance();
-  try {
-    await dotenv.load(fileName: '.env');
-    final stripeKey = dotenv.env['STRIPE_PUBLISHABLE_KEY'] ?? '';
-    if (!kIsWeb && stripeKey.isNotEmpty) {
-      Stripe.publishableKey = stripeKey;
-    }
-  } catch (_) {}
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
-  if (kIsWeb) {
-    try {
-      await FirebaseAuth.instance.setPersistence(Persistence.LOCAL);
-    } catch (_) {}
+
+  // Load only what is needed before the first frame in parallel
+  final results = await Future.wait([
+    SharedPreferences.getInstance(),
+    dotenv.load(fileName: '.env').catchError((_) {}),
+  ]);
+  final prefs = results[0] as SharedPreferences;
+
+  final stripeKey = dotenv.env['STRIPE_PUBLISHABLE_KEY'] ?? '';
+  if (!kIsWeb && stripeKey.isNotEmpty) {
+    Stripe.publishableKey = stripeKey;
   }
+
   runApp(ProviderScope(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
     ],
     child: const BidLiveApp(),
   ));
+
+  // Non-blocking background tasks after the UI is already visible
+  if (!kIsWeb) {
+    unawaited(NotificationService().init());
+  }
+  unawaited(_warmUpBackend());
+}
+
+Future<void> _warmUpBackend() async {
+  try {
+    await ApiClient.instance.dio.get('/health');
+  } catch (_) {}
 }
 
 class BidLiveApp extends ConsumerWidget {

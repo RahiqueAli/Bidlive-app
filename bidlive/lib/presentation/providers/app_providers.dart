@@ -23,29 +23,18 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
   throw UnimplementedError();
 });
 
-// ─── Repository providers ────────────────────────────────────────────────────
+// ─── Repository providers (Render + Neon API) ───────────────────────────────
 
 final authRepositoryProvider = Provider<AuthRepositoryImpl>((ref) {
-  return AuthRepositoryImpl(
-    auth: ref.watch(firebaseAuthProvider),
-    firestore: ref.watch(firestoreProvider),
-    googleSignIn: ref.watch(googleSignInProvider),
-  );
+  return AuthRepositoryImpl();
 });
 
 final auctionRepositoryProvider = Provider<AuctionRepositoryImpl>((ref) {
-  return AuctionRepositoryImpl(
-    firestore: ref.watch(firestoreProvider),
-    storage: ref.watch(firebaseStorageProvider),
-    auth: ref.watch(firebaseAuthProvider),
-  );
+  return AuctionRepositoryImpl();
 });
 
 final userRepositoryProvider = Provider<UserRepositoryImpl>((ref) {
-  return UserRepositoryImpl(
-    firestore: ref.watch(firestoreProvider),
-    auth: ref.watch(firebaseAuthProvider),
-  );
+  return UserRepositoryImpl();
 });
 
 // ─── Auth state ──────────────────────────────────────────────────────────────

@@ -317,9 +317,13 @@ app.post('/auctions', requireAuth, async (req: AuthRequest, res) => {
     title,
     description,
     category,
+    condition,
     image_urls,
     starting_price,
+    reserve_price,
     buy_it_now_price,
+    location,
+    specifications,
     end_time,
     start_time,
   } = req.body;
@@ -330,22 +334,31 @@ app.post('/auctions', requireAuth, async (req: AuthRequest, res) => {
   }
 
   try {
+    const startDate = start_time ? new Date(start_time) : new Date();
+    const initialStatus = startDate > new Date() ? 'scheduled' : 'live';
     const result = await pool.query(
       `INSERT INTO auctions (
-        seller_id, title, description, category, image_urls,
-        starting_price, current_bid, buy_it_now_price, start_time, end_time, status
-      ) VALUES ($1,$2,$3,$4,$5,$6,$6,$7,COALESCE($8, NOW()),$9,'live')
+        seller_id, seller_name, title, description, category, condition,
+        image_urls, starting_price, reserve_price, current_bid,
+        buy_it_now_price, location, specifications, start_time, end_time, status
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$8,$10,$11,$12,$13,$14,$15)
       RETURNING *`,
       [
         req.user!.userId,
+        req.user!.name,
         title,
         description ?? '',
         category ?? null,
+        condition ?? 'used',
         image_urls ?? [],
         Number(starting_price),
+        reserve_price != null ? Number(reserve_price) : null,
         buy_it_now_price != null ? Number(buy_it_now_price) : null,
-        start_time ?? null,
+        location ?? null,
+        JSON.stringify(specifications ?? {}),
+        startDate.toISOString(),
         end_time,
+        initialStatus,
       ]
     );
     const auction = result.rows[0];
@@ -358,7 +371,18 @@ app.post('/auctions', requireAuth, async (req: AuthRequest, res) => {
 });
 
 app.patch('/auctions/:id', requireAuth, async (req: AuthRequest, res) => {
-  const { title, description, category, image_urls, buy_it_now_price, status } = req.body;
+  const {
+    title,
+    description,
+    category,
+    condition,
+    image_urls,
+    reserve_price,
+    buy_it_now_price,
+    location,
+    specifications,
+    status,
+  } = req.body;
   try {
     const existing = await pool.query('SELECT seller_id FROM auctions WHERE id = $1', [
       req.params.id,
@@ -380,17 +404,25 @@ app.patch('/auctions/:id', requireAuth, async (req: AuthRequest, res) => {
        SET title = COALESCE($1, title),
            description = COALESCE($2, description),
            category = COALESCE($3, category),
-           image_urls = COALESCE($4, image_urls),
-           buy_it_now_price = COALESCE($5, buy_it_now_price),
-           status = COALESCE($6, status)
-       WHERE id = $7
+           condition = COALESCE($4, condition),
+           image_urls = COALESCE($5, image_urls),
+           reserve_price = COALESCE($6, reserve_price),
+           buy_it_now_price = COALESCE($7, buy_it_now_price),
+           location = COALESCE($8, location),
+           specifications = COALESCE($9, specifications),
+           status = COALESCE($10, status)
+       WHERE id = $11
        RETURNING *`,
       [
         title ?? null,
         description ?? null,
         category ?? null,
+        condition ?? null,
         image_urls ?? null,
+        reserve_price != null ? Number(reserve_price) : null,
         buy_it_now_price != null ? Number(buy_it_now_price) : null,
+        location ?? null,
+        specifications != null ? JSON.stringify(specifications) : null,
         status ?? null,
         req.params.id,
       ]
@@ -569,8 +601,51 @@ app.post('/auctions/:id/bids', requireAuth, async (req: AuthRequest, res) => {
       [amount, req.user!.userId, req.user!.name, auctionId]
     );
 
-    // Notify previous highest bidder
-    if (auction.current_bidder_id && auction.current_bidder_id !== req.user!.userId) {
+    let finalAuction = updatedRes.rows[0];
+    let finalBid = bidRes.rows[0];
+
+    // Auto-bid trigger (equivalent of Firebase Cloud Function autoBid)
+    const autoBidRes = await client.query(
+      `SELECT * FROM auto_bids
+       WHERE auction_id = $1 AND user_id <> $2 AND max_amount >= $3
+       ORDER BY max_amount DESC, created_at ASC
+       LIMIT 1`,
+      [auctionId, req.user!.userId, amount + 1]
+    );
+
+    if ((autoBidRes.rowCount ?? 0) > 0) {
+      const ab = autoBidRes.rows[0];
+      const nextAmount = Math.min(Number(ab.max_amount), amount + 1);
+      const autoBidInsert = await client.query(
+        `INSERT INTO bids (auction_id, bidder_id, bidder_name, amount, is_auto_bid)
+         VALUES ($1, $2, $3, $4, TRUE)
+         RETURNING *`,
+        [auctionId, ab.user_id, ab.user_name, nextAmount]
+      );
+      const autoAuctionUpdate = await client.query(
+        `UPDATE auctions
+         SET current_bid = $1,
+             current_bidder_id = $2,
+             current_bidder_name = $3,
+             bid_count = bid_count + 1
+         WHERE id = $4
+         RETURNING *`,
+        [nextAmount, ab.user_id, ab.user_name, auctionId]
+      );
+      finalAuction = autoAuctionUpdate.rows[0];
+      finalBid = autoBidInsert.rows[0];
+
+      await client.query(
+        `INSERT INTO notifications (user_id, type, title, message, auction_id)
+         VALUES ($1, 'outbid', 'You were outbid!', $2, $3)`,
+        [
+          req.user!.userId,
+          `An auto-bid of ${nextAmount} topped your bid on "${auction.title}".`,
+          auctionId,
+        ]
+      );
+    } else if (auction.current_bidder_id && auction.current_bidder_id !== req.user!.userId) {
+      // Notify previous highest bidder
       await client.query(
         `INSERT INTO notifications (user_id, type, title, message, auction_id)
          VALUES ($1, 'outbid', 'You were outbid!', $2, $3)`,
@@ -584,7 +659,7 @@ app.post('/auctions/:id/bids', requireAuth, async (req: AuthRequest, res) => {
 
     await client.query('COMMIT');
 
-    const payload = { auction: updatedRes.rows[0], bid: bidRes.rows[0] };
+    const payload = { auction: finalAuction, bid: finalBid };
     broadcast('bid_placed', payload);
     res.status(201).json(payload);
   } catch (err) {
@@ -817,6 +892,143 @@ app.delete('/watchlist/:auctionId', requireAuth, async (req: AuthRequest, res) =
   }
 });
 
+app.post('/auctions/:id/auto-bid', requireAuth, async (req: AuthRequest, res) => {
+  const maxAmount = Number(req.body.max_amount);
+  if (!Number.isFinite(maxAmount) || maxAmount <= 0) {
+    res.status(400).json({ error: 'Valid positive max_amount is required' });
+    return;
+  }
+
+  try {
+    const auctionRes = await pool.query('SELECT * FROM auctions WHERE id = $1', [
+      req.params.id,
+    ]);
+    if ((auctionRes.rowCount ?? 0) === 0) {
+      res.status(404).json({ error: 'Auction not found' });
+      return;
+    }
+    const auction = auctionRes.rows[0];
+    if (auction.status !== 'live') {
+      res.status(400).json({ error: 'Auction is not live' });
+      return;
+    }
+    if (maxAmount <= Number(auction.current_bid)) {
+      res.status(400).json({
+        error: `Auto-bid max must be greater than current bid (${auction.current_bid})`,
+      });
+      return;
+    }
+
+    const result = await pool.query(
+      `INSERT INTO auto_bids (auction_id, user_id, user_name, max_amount, updated_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (auction_id, user_id)
+       DO UPDATE SET max_amount = EXCLUDED.max_amount, updated_at = NOW()
+       RETURNING *`,
+      [req.params.id, req.user!.userId, req.user!.name, maxAmount]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error('POST /auctions/:id/auto-bid error:', err);
+    res.status(500).json({ error: 'Failed to set auto-bid' });
+  }
+});
+
+app.get('/users/me/bid-auctions', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT DISTINCT a.* FROM auctions a
+       JOIN bids b ON b.auction_id = a.id
+       WHERE b.bidder_id = $1
+       ORDER BY a.created_at DESC`,
+      [req.user!.userId]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET /users/me/bid-auctions error:', err);
+    res.status(500).json({ error: 'Failed to fetch user bid auctions' });
+  }
+});
+
+// ─── Wallet ──────────────────────────────────────────────────────────────────
+
+app.post('/wallet/top-up', requireAuth, async (req: AuthRequest, res) => {
+  const amount = Number(req.body.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    res.status(400).json({ error: 'Valid positive amount is required' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const userRes = await client.query(
+      `UPDATE users
+       SET wallet_balance = wallet_balance + $1
+       WHERE id = $2
+       RETURNING ${PUBLIC_USER_COLS}`,
+      [amount, req.user!.userId]
+    );
+    await client.query(
+      `INSERT INTO transactions (user_id, type, amount, description)
+       VALUES ($1, 'Top Up', $2, 'Wallet top-up')`,
+      [req.user!.userId, amount]
+    );
+    await client.query('COMMIT');
+    res.json(userRes.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('POST /wallet/top-up error:', err);
+    res.status(500).json({ error: 'Wallet top-up failed' });
+  } finally {
+    client.release();
+  }
+});
+
+app.post('/wallet/withdraw', requireAuth, async (req: AuthRequest, res) => {
+  const amount = Number(req.body.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    res.status(400).json({ error: 'Valid positive amount is required' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const check = await client.query(
+      'SELECT wallet_balance FROM users WHERE id = $1 FOR UPDATE',
+      [req.user!.userId]
+    );
+    const balance = Number(check.rows[0]?.wallet_balance ?? 0);
+    if (balance < amount) {
+      await client.query('ROLLBACK');
+      res.status(400).json({ error: 'Insufficient wallet balance' });
+      return;
+    }
+
+    const userRes = await client.query(
+      `UPDATE users
+       SET wallet_balance = wallet_balance - $1
+       WHERE id = $2
+       RETURNING ${PUBLIC_USER_COLS}`,
+      [amount, req.user!.userId]
+    );
+    await client.query(
+      `INSERT INTO transactions (user_id, type, amount, description)
+       VALUES ($1, 'Withdrawal', $2, 'Wallet withdrawal')`,
+      [req.user!.userId, -amount]
+    );
+    await client.query('COMMIT');
+    res.json(userRes.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('POST /wallet/withdraw error:', err);
+    res.status(500).json({ error: 'Wallet withdrawal failed' });
+  } finally {
+    client.release();
+  }
+});
+
 // ─── Transactions & Notifications ────────────────────────────────────────────
 
 app.get('/transactions', requireAuth, async (req: AuthRequest, res) => {
@@ -857,6 +1069,19 @@ app.patch('/notifications/:id/read', requireAuth, async (req: AuthRequest, res) 
   } catch (err) {
     console.error('PATCH /notifications/:id/read error:', err);
     res.status(500).json({ error: 'Failed to update notification' });
+  }
+});
+
+app.post('/notifications/read-all', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await pool.query(
+      `UPDATE notifications SET is_read = TRUE WHERE user_id = $1 AND is_read = FALSE`,
+      [req.user!.userId]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('POST /notifications/read-all error:', err);
+    res.status(500).json({ error: 'Failed to mark notifications read' });
   }
 });
 
@@ -918,27 +1143,105 @@ app.patch('/admin/users/:id/balance', requireAdmin, async (req, res) => {
   }
 });
 
-// ─── Auto-close expired live auctions every 30s ──────────────────────────────
+// ─── Safe schema migration on startup ────────────────────────────────────────
 
-async function closeExpiredAuctions() {
+async function ensureSchema() {
   try {
-    const result = await pool.query(
+    await pool.query(`
+      ALTER TABLE auctions ADD COLUMN IF NOT EXISTS seller_name TEXT;
+      ALTER TABLE auctions ADD COLUMN IF NOT EXISTS seller_avatar_url TEXT;
+      ALTER TABLE auctions ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT 'used';
+      ALTER TABLE auctions ADD COLUMN IF NOT EXISTS reserve_price NUMERIC(12, 2);
+      ALTER TABLE auctions ADD COLUMN IF NOT EXISTS location TEXT;
+      ALTER TABLE auctions ADD COLUMN IF NOT EXISTS specifications JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE auctions ADD COLUMN IF NOT EXISTS ending_soon_notified BOOLEAN NOT NULL DEFAULT FALSE;
+      CREATE TABLE IF NOT EXISTS auto_bids (
+        auction_id UUID NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_name TEXT NOT NULL,
+        max_amount NUMERIC(12, 2) NOT NULL CHECK (max_amount > 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (auction_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_bids_bidder ON bids(bidder_id);
+    `);
+  } catch (err) {
+    console.error('ensureSchema error:', err);
+  }
+}
+
+// ─── Background jobs (equivalent of Firebase Pub/Sub Functions) ──────────────
+
+async function runAuctionScheduler() {
+  try {
+    // 1. Start scheduled auctions (onAuctionStart)
+    const started = await pool.query(
+      `UPDATE auctions
+       SET status = 'live'
+       WHERE status = 'scheduled' AND start_time <= NOW()
+       RETURNING *`
+    );
+    for (const auction of started.rows) {
+      broadcast('auction_updated', auction);
+    }
+
+    // 2. Ending-soon reminders (sendEndingSoonReminders — within 30 mins)
+    const endingSoon = await pool.query(
+      `UPDATE auctions
+       SET ending_soon_notified = TRUE
+       WHERE status = 'live'
+         AND ending_soon_notified = FALSE
+         AND end_time <= NOW() + INTERVAL '30 minutes'
+         AND end_time > NOW()
+       RETURNING *`
+    );
+    for (const auction of endingSoon.rows) {
+      const watchers = await pool.query(
+        `SELECT DISTINCT user_id FROM watchlist WHERE auction_id = $1`,
+        [auction.id]
+      );
+      const notifyIds = new Set<string>(watchers.rows.map((r) => r.user_id));
+      if (auction.current_bidder_id) notifyIds.add(auction.current_bidder_id);
+      for (const uid of notifyIds) {
+        await pool.query(
+          `INSERT INTO notifications (user_id, type, title, message, auction_id)
+           VALUES ($1, 'endingSoon', 'Auction ending soon!', $2, $3)`,
+          [uid, `"${auction.title}" ends in less than 30 minutes.`, auction.id]
+        );
+      }
+    }
+
+    // 3. Close expired live auctions (onAuctionEnd)
+    const ended = await pool.query(
       `UPDATE auctions
        SET status = 'ended'
        WHERE status = 'live' AND end_time <= NOW()
        RETURNING *`
     );
-    for (const auction of result.rows) {
+    for (const auction of ended.rows) {
+      if (auction.current_bidder_id) {
+        await pool.query(
+          `INSERT INTO notifications (user_id, type, title, message, auction_id)
+           VALUES ($1, 'auctionWon', 'You won an auction!', $2, $3)`,
+          [
+            auction.current_bidder_id,
+            `Congratulations! You won "${auction.title}" for ${auction.current_bid}.`,
+            auction.id,
+          ]
+        );
+      }
       broadcast('auction_ended', auction);
     }
   } catch (err) {
-    console.error('closeExpiredAuctions error:', err);
+    console.error('runAuctionScheduler error:', err);
   }
 }
 
-setInterval(closeExpiredAuctions, 30_000);
+setInterval(runAuctionScheduler, 30_000);
 
 const port = Number(process.env.PORT) || 3000;
 server.listen(port, () => {
   console.log(`BidLive backend listening on port ${port}`);
+  ensureSchema();
 });

@@ -15,21 +15,37 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS auctions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   seller_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  seller_name TEXT,
+  seller_avatar_url TEXT,
   title TEXT NOT NULL,
   description TEXT,
   category TEXT,
+  condition TEXT NOT NULL DEFAULT 'used',
   image_urls TEXT[] DEFAULT '{}',
   starting_price NUMERIC(12, 2) NOT NULL,
+  reserve_price NUMERIC(12, 2),
   current_bid NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
   current_bidder_id TEXT REFERENCES users(id),
   current_bidder_name TEXT,
   buy_it_now_price NUMERIC(12, 2),
   bid_count INT NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'live',
+  location TEXT,
+  specifications JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ending_soon_notified BOOLEAN NOT NULL DEFAULT FALSE,
   start_time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   end_time TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Safe migrations for existing Neon databases
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS seller_name TEXT;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS seller_avatar_url TEXT;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT 'used';
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS reserve_price NUMERIC(12, 2);
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS location TEXT;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS specifications JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE auctions ADD COLUMN IF NOT EXISTS ending_soon_notified BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS bids (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -39,6 +55,16 @@ CREATE TABLE IF NOT EXISTS bids (
   amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
   is_auto_bid BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS auto_bids (
+  auction_id UUID NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_name TEXT NOT NULL,
+  max_amount NUMERIC(12, 2) NOT NULL CHECK (max_amount > 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (auction_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -91,3 +117,4 @@ CREATE TABLE IF NOT EXISTS transactions (
 
 CREATE INDEX IF NOT EXISTS idx_auctions_status_end ON auctions(status, end_time);
 CREATE INDEX IF NOT EXISTS idx_bids_auction ON bids(auction_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bids_bidder ON bids(bidder_id);

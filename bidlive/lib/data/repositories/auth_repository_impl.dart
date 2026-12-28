@@ -1,187 +1,151 @@
-// lib/data/repositories/auth_repository_impl.dart
-
+import 'dart:async';
 import 'package:dartz/dartz.dart';
-import 'package:flutter/foundation.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dio/dio.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import '../../core/errors/failures.dart';
+import '../../core/services/api_client.dart';
+import '../../core/services/ws_service.dart';
 import '../../domain/entities/user_entity.dart';
 import '../../domain/repositories/auth_repository.dart';
-import '../../core/errors/failures.dart';
-import '../../core/constants/app_constants.dart';
-import '../models/user_model.dart';
+import 'api_mappers.dart';
 
 class AuthRepositoryImpl implements AuthRepository {
-  final FirebaseAuth _auth;
-  final FirebaseFirestore _firestore;
-  final GoogleSignIn _googleSignIn;
+  AuthRepositoryImpl();
 
-  AuthRepositoryImpl({
-    required FirebaseAuth auth,
-    required FirebaseFirestore firestore,
-    required GoogleSignIn googleSignIn,
-  })  : _auth = auth,
-        _firestore = firestore,
-        _googleSignIn = googleSignIn;
+  final ApiClient _api = ApiClient.instance;
+  final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
+  final StreamController<UserEntity?> _authController =
+      StreamController<UserEntity?>.broadcast();
+  UserEntity? _cachedUser;
+  bool _initialized = false;
 
   @override
-  Stream<UserEntity?> get authStateChanges {
-    return _auth.authStateChanges().asyncMap((user) async {
-      if (user == null) return null;
-      final fallbackUser = UserModel(
-        uid: user.uid,
-        name: user.displayName ?? user.email?.split('@').first ?? 'User',
-        email: user.email ?? '',
-        avatarUrl: user.photoURL,
-        role: UserRole.bidder,
-        walletBalance: 0.0,
-        rating: 0.0,
-        reviewCount: 0,
-        createdAt: DateTime.now(),
-      );
-      try {
-        final docRef =
-            _firestore.collection(AppConstants.usersCollection).doc(user.uid);
-        final doc = await docRef.get();
-        if (doc.exists) return UserModel.fromFirestore(doc);
-        await docRef.set(fallbackUser.toFirestore());
-        return fallbackUser;
-      } catch (_) {
-        return fallbackUser;
-      }
-    });
+  Stream<UserEntity?> get authStateChanges async* {
+    if (!_initialized) {
+      _initialized = true;
+      _cachedUser = await getCurrentUser();
+    }
+    yield _cachedUser;
+    yield* _authController.stream;
+  }
+
+  void _setUser(UserEntity? user) {
+    _cachedUser = user;
+    _authController.add(user);
+    if (user != null) {
+      WsService.instance.connect();
+    } else {
+      WsService.instance.disconnect();
+    }
+  }
+
+  String _dioError(DioException e, String fallback) {
+    final data = e.response?.data;
+    if (data is Map && data['error'] != null) {
+      return data['error'].toString();
+    }
+    final status = e.response?.statusCode;
+    final detail = e.message ?? e.type.name;
+    return status != null ? '$fallback (HTTP $status)' : '$fallback ($detail)';
   }
 
   @override
   Future<Either<Failure, UserEntity>> signInWithEmail(
-      String email, String password) async {
+    String email,
+    String password,
+  ) async {
     try {
-      final cred = await _auth.signInWithEmailAndPassword(
-          email: email, password: password);
-      final doc = await _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(cred.user!.uid)
-          .get();
-      return Right(UserModel.fromFirestore(doc));
-    } on FirebaseAuthException catch (e) {
-      return Left(AuthFailure(_mapAuthError(e.code)));
-    } catch (e) {
-      return Left(AuthFailure('An unexpected error occurred'));
+      final res = await _api.dio.post(
+        '/auth/login',
+        data: {'email': email.trim(), 'password': password},
+      );
+      final data = res.data as Map<String, dynamic>;
+      await _api.saveToken(data['token'] as String);
+      final user = userFromApi(data['user'] as Map<String, dynamic>);
+      _setUser(user);
+      return Right(user);
+    } on DioException catch (e) {
+      return Left(AuthFailure(_dioError(e, 'Invalid email or password')));
+    } catch (_) {
+      return const Left(AuthFailure('Sign in failed. Please try again.'));
     }
   }
 
   @override
   Future<Either<Failure, UserEntity>> registerWithEmail(
-      String email, String password, String name) async {
+    String email,
+    String password,
+    String name,
+  ) async {
     try {
-      final cred = await _auth.createUserWithEmailAndPassword(
-          email: email, password: password);
-      await cred.user!.updateDisplayName(name);
-
-      final user = UserModel(
-        uid: cred.user!.uid,
-        name: name,
-        email: email,
-        role: UserRole.bidder,
-        walletBalance: 0.0,
-        rating: 0.0,
-        reviewCount: 0,
-        createdAt: DateTime.now(),
+      final res = await _api.dio.post(
+        '/auth/register',
+        data: {
+          'name': name.trim(),
+          'email': email.trim(),
+          'password': password,
+        },
       );
-
-      await _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(user.uid)
-          .set(user.toFirestore());
-
+      final data = res.data as Map<String, dynamic>;
+      await _api.saveToken(data['token'] as String);
+      final user = userFromApi(data['user'] as Map<String, dynamic>);
+      _setUser(user);
       return Right(user);
-    } on FirebaseAuthException catch (e) {
-      return Left(AuthFailure(_mapAuthError(e.code)));
-    } catch (e) {
-      return Left(AuthFailure('Registration failed'));
+    } on DioException catch (e) {
+      return Left(AuthFailure(_dioError(e, 'Registration failed')));
+    } catch (_) {
+      return const Left(AuthFailure('Registration failed. Please try again.'));
     }
   }
 
   @override
   Future<Either<Failure, UserEntity>> signInWithGoogle() async {
     try {
-      final UserCredential cred;
-      String? fallbackName;
-
-      if (kIsWeb) {
-        final provider = GoogleAuthProvider();
-        cred = await _auth.signInWithPopup(provider);
-      } else {
-        final googleUser = await _googleSignIn.signIn();
-        if (googleUser == null) {
-          return const Left(AuthFailure('Google sign-in cancelled'));
-        }
-        fallbackName = googleUser.displayName;
-        final googleAuth = await googleUser.authentication;
-        final credential = GoogleAuthProvider.credential(
-          accessToken: googleAuth.accessToken,
-          idToken: googleAuth.idToken,
-        );
-        cred = await _auth.signInWithCredential(credential);
+      final account = await _googleSignIn.signIn();
+      if (account == null) {
+        return const Left(AuthFailure('Google Sign-In cancelled.'));
+      }
+      final auth = await account.authentication;
+      final idToken = auth.idToken;
+      final accessToken = auth.accessToken;
+      if (idToken == null && accessToken == null) {
+        return const Left(AuthFailure('Could not retrieve Google token.'));
       }
 
-      final uid = cred.user!.uid;
-
-      // Create user doc if new
-      final doc = await _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(uid)
-          .get();
-
-      if (!doc.exists) {
-        final user = UserModel(
-          uid: uid,
-          name: cred.user!.displayName ?? fallbackName ?? 'User',
-          email: cred.user!.email ?? '',
-          avatarUrl: cred.user!.photoURL,
-          role: UserRole.bidder,
-          walletBalance: 0.0,
-          rating: 0.0,
-          reviewCount: 0,
-          createdAt: DateTime.now(),
-        );
-        await _firestore
-            .collection(AppConstants.usersCollection)
-            .doc(uid)
-            .set(user.toFirestore());
-        return Right(user);
-      }
-
-      return Right(UserModel.fromFirestore(doc));
-    } on FirebaseAuthException catch (e) {
-      return Left(AuthFailure(_mapAuthError(e.code)));
+      final res = await _api.dio.post(
+        '/auth/google',
+        data: {
+          if (idToken != null) 'idToken': idToken,
+          if (accessToken != null) 'accessToken': accessToken,
+        },
+      );
+      final data = res.data as Map<String, dynamic>;
+      await _api.saveToken(data['token'] as String);
+      final user = userFromApi(data['user'] as Map<String, dynamic>);
+      _setUser(user);
+      return Right(user);
+    } on DioException catch (e) {
+      return Left(AuthFailure(_dioError(e, 'Google Sign-In failed on server')));
     } catch (e) {
-      return Left(AuthFailure('Google sign-in failed: $e'));
+      return Left(AuthFailure('Google Sign-In failed: $e'));
     }
   }
 
   @override
   Future<Either<Failure, void>> signOut() async {
     try {
-      if (kIsWeb) {
-        await _auth.signOut();
-      } else {
-        await Future.wait([_auth.signOut(), _googleSignIn.signOut()]);
-      }
-      return const Right(null);
-    } catch (e) {
-      return const Left(AuthFailure('Sign out failed'));
-    }
+      await _googleSignIn.signOut();
+    } catch (_) {}
+    await _api.clearToken();
+    _setUser(null);
+    return const Right(null);
   }
 
   @override
   Future<Either<Failure, void>> sendPasswordResetEmail(String email) async {
-    try {
-      await _auth.sendPasswordResetEmail(email: email);
-      return const Right(null);
-    } on FirebaseAuthException catch (e) {
-      return Left(AuthFailure(_mapAuthError(e.code)));
-    }
+    return const Left(
+      AuthFailure('Password reset emails are not yet enabled on the Render backend.'),
+    );
   }
 
   @override
@@ -191,51 +155,35 @@ class AuthRepositoryImpl implements AuthRepository {
     String? avatarUrl,
   }) async {
     try {
-      final uid = _auth.currentUser!.uid;
-      final updates = <String, dynamic>{};
-      if (name != null) updates['name'] = name;
-      if (phone != null) updates['phone'] = phone;
-      if (avatarUrl != null) updates['avatarUrl'] = avatarUrl;
-
-      await _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(uid)
-          .update(updates);
-
-      final doc = await _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(uid)
-          .get();
-      return Right(UserModel.fromFirestore(doc));
-    } catch (e) {
-      return Left(AuthFailure('Profile update failed'));
+      final res = await _api.dio.patch(
+        '/auth/me',
+        data: {
+          if (name != null) 'name': name,
+          if (avatarUrl != null) 'avatar_url': avatarUrl,
+        },
+      );
+      final user = userFromApi(res.data as Map<String, dynamic>);
+      _setUser(user);
+      return Right(user);
+    } on DioException catch (e) {
+      return Left(ServerFailure(_dioError(e, 'Failed to update profile')));
+    } catch (_) {
+      return const Left(ServerFailure('Failed to update profile'));
     }
   }
 
   @override
   Future<UserEntity?> getCurrentUser() async {
-    final user = _auth.currentUser;
-    if (user == null) return null;
     try {
-      final doc = await _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(user.uid)
-          .get();
-      if (doc.exists) return UserModel.fromFirestore(doc);
-    } catch (_) {}
-    return null;
-  }
-
-  String _mapAuthError(String code) {
-    switch (code) {
-      case 'user-not-found': return 'No account found with this email';
-      case 'wrong-password': return 'Incorrect password';
-      case 'email-already-in-use': return 'An account already exists with this email';
-      case 'invalid-email': return 'Please enter a valid email address';
-      case 'weak-password': return 'Password must be at least 6 characters';
-      case 'too-many-requests': return 'Too many attempts. Please try again later';
-      case 'network-request-failed': return 'No internet connection';
-      default: return 'Authentication failed. Please try again';
+      final token = await _api.getToken();
+      if (token == null || token.isEmpty) return null;
+      final res = await _api.dio.get('/auth/me');
+      final user = userFromApi(res.data as Map<String, dynamic>);
+      _cachedUser = user;
+      WsService.instance.connect();
+      return user;
+    } catch (_) {
+      return null;
     }
   }
 }

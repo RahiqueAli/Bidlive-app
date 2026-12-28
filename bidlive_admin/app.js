@@ -1,46 +1,77 @@
-// bidlive_admin/app.js
+// bidlive_admin/app.js (Render + Neon Backend)
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { 
-  getAuth, 
-  signInWithEmailAndPassword, 
-  signInWithPopup,
-  GoogleAuthProvider,
-  onAuthStateChanged, 
-  signOut 
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-import { 
-  getFirestore, 
-  doc, 
-  getDoc, 
-  updateDoc, 
-  deleteDoc, 
-  collection, 
-  query, 
-  where, 
-  orderBy, 
-  onSnapshot, 
-  runTransaction, 
-  writeBatch, 
-  getDocs 
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+const API_BASE_URL = "https://bidlive-backend.onrender.com";
+const WS_URL = "wss://bidlive-backend.onrender.com";
+const TOKEN_KEY = "bidlive_admin_jwt";
 
-// Firebase Configuration (from firebase_options.dart)
-const firebaseConfig = {
-  apiKey: "AIzaSyAiWK_cZnE4V7reBc-5rlq41Qnaozn67yY",
-  authDomain: "bidlive-b3e11.firebaseapp.com",
-  projectId: "bidlive-b3e11",
-  storageBucket: "bidlive-b3e11.firebasestorage.app",
-  messagingSenderId: "658694783987",
-  appId: "1:658694783987:web:30a776453dc3a4d90b8886",
-  measurementId: "G-NFBW9E7GGT"
-};
+let wsConnection = null;
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const googleProvider = new GoogleAuthProvider();
+function getToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+function setToken(token) {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+function clearToken() {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+async function apiFetch(path, options = {}) {
+  const token = getToken();
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
+  });
+
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new Error((data && data.error) || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function mapAuctionFromApi(a) {
+  return {
+    auctionId: a.id,
+    sellerId: a.seller_id,
+    sellerName: a.seller_name || "Seller",
+    title: a.title || "",
+    description: a.description || "",
+    category: a.category || "General",
+    images: Array.isArray(a.image_urls) ? a.image_urls : [],
+    startingBid: Number(a.starting_price) || 0,
+    buyItNowPrice: a.buy_it_now_price != null ? Number(a.buy_it_now_price) : null,
+    currentBid: Number(a.current_bid) || Number(a.starting_price) || 0,
+    currentBidderId: a.current_bidder_id || null,
+    currentBidderName: a.current_bidder_name || null,
+    bidCount: Number(a.bid_count) || 0,
+    status: a.status || "live",
+    startTime: a.start_time,
+    endTime: a.end_time,
+    createdAt: a.created_at,
+  };
+}
+
+function mapUserFromApi(u) {
+  return {
+    uid: u.id,
+    name: u.name || "",
+    email: u.email || "",
+    role: u.role || "user",
+    walletBalance: Number(u.wallet_balance) || 0,
+    avatarUrl: u.avatar_url || null,
+    createdAt: u.created_at,
+  };
+}
 
 // Application State
 let currentUserDoc = null;
@@ -84,30 +115,7 @@ let activeAuctionId = null;
 let activeUserId = null;
 let activeConfirmAction = null; // 'cancel' | 'delete'
 
-// ─── AUTHENTICATION FLOW ────────────────────────────────────────────────────
-
-// Shared: Verify user is admin after Firebase Auth sign-in
-async function verifyAdminAccess(uid) {
-  const userDocRef = doc(db, "users", uid);
-  const userDocSnap = await getDoc(userDocRef);
-  
-  if (userDocSnap.exists()) {
-    const userData = userDocSnap.data();
-    if (userData.role === "admin") {
-      currentUserDoc = userData;
-      showToast("Authenticated successfully!", "check_circle");
-      return true;
-    } else {
-      await signOut(auth);
-      showLoginError("Access Denied: You do not have administrator privileges.");
-      return false;
-    }
-  } else {
-    await signOut(auth);
-    showLoginError("User record not found in database. Please use the Setup Admin page first.");
-    return false;
-  }
-}
+// ─── AUTHENTICATION FLOW (Render JWT) ───────────────────────────────────────
 
 // Handle Login Form Submission (Email/Password)
 elLoginForm.addEventListener("submit", async (e) => {
@@ -119,82 +127,71 @@ elLoginForm.addEventListener("submit", async (e) => {
   const password = elLoginPassword.value;
 
   try {
-    const userCredential = await signInWithEmailAndPassword(auth, email, password);
-    await verifyAdminAccess(userCredential.user.uid);
+    const data = await apiFetch("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    const user = mapUserFromApi(data.user);
+    if (user.role !== "admin") {
+      clearToken();
+      showLoginError("Access Denied: You do not have administrator privileges.");
+      return;
+    }
+    setToken(data.token);
+    currentUserDoc = user;
+    showToast("Authenticated successfully!", "check_circle");
+    setupAdminDashboard({ uid: user.uid, email: user.email, displayName: user.name });
   } catch (error) {
     console.error("Login failed:", error);
-    let errorMsg = "Incorrect email or password. Please try again.";
-    if (error.code === "auth/invalid-credential") {
-      errorMsg = "Invalid credentials. Please verify your email and password.";
-    } else if (error.code === "auth/too-many-requests") {
-      errorMsg = "Access temporarily blocked due to too many failed attempts. Try again later.";
-    }
-    showLoginError(errorMsg);
+    showLoginError(error.message || "Incorrect email or password.");
   } finally {
     showLoader(false);
   }
 });
 
-// Handle Google Sign-In Button
-elGoogleLoginBtn.addEventListener("click", async () => {
-  showLoader(true);
-  hideLoginError();
-
-  try {
-    const result = await signInWithPopup(auth, googleProvider);
-    await verifyAdminAccess(result.user.uid);
-  } catch (error) {
-    console.error("Google sign-in failed:", error);
-    if (error.code === "auth/popup-closed-by-user") {
-      showLoginError("Google sign-in was cancelled. Please try again.");
-    } else {
-      showLoginError("Google sign-in failed: " + error.message);
-    }
-  } finally {
-    showLoader(false);
-  }
-});
+// Google Sign-In disabled on Render/Neon backend
+if (elGoogleLoginBtn) {
+  elGoogleLoginBtn.addEventListener("click", () => {
+    showLoginError("Google Sign-In is disabled on the Render/Neon backend. Use your admin email and password.");
+  });
+}
 
 // Logout Button Click
-elLogoutBtn.addEventListener("click", async () => {
+elLogoutBtn.addEventListener("click", () => {
+  clearToken();
+  currentUserDoc = null;
+  showAuthScreen();
+  showToast("Signed out successfully", "logout");
+});
+
+// Restore session on page load
+async function restoreSession() {
+  const token = getToken();
+  if (!token) {
+    showAuthScreen();
+    return;
+  }
   showLoader(true);
   try {
-    await signOut(auth);
-    showToast("Signed out successfully", "logout");
-  } catch (error) {
-    console.error("Sign out error:", error);
-    showToast("Failed to sign out", "error");
+    const rawUser = await apiFetch("/auth/me");
+    const user = mapUserFromApi(rawUser);
+    if (user.role === "admin") {
+      currentUserDoc = user;
+      setupAdminDashboard({ uid: user.uid, email: user.email, displayName: user.name });
+    } else {
+      clearToken();
+      showAuthScreen();
+    }
+  } catch (err) {
+    console.error("Session restore failed:", err);
+    clearToken();
+    showAuthScreen();
   } finally {
     showLoader(false);
   }
-});
+}
 
-// Monitor Auth State Changes
-onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    try {
-      showLoader(true);
-      const userDocRef = doc(db, "users", user.uid);
-      const userDocSnap = await getDoc(userDocRef);
-      
-      if (userDocSnap.exists() && userDocSnap.data().role === "admin") {
-        currentUserDoc = userDocSnap.data();
-        setupAdminDashboard(user);
-      } else {
-        await signOut(auth);
-        showAuthScreen();
-      }
-    } catch (err) {
-      console.error("Auth state check failed:", err);
-      await signOut(auth);
-      showAuthScreen();
-    } finally {
-      showLoader(false);
-    }
-  } else {
-    showAuthScreen();
-  }
-});
+restoreSession();
 
 function showAuthScreen() {
   cleanupRealtimeListeners();
@@ -263,50 +260,56 @@ function switchTab(tabName) {
   elCurrentTabTitle.innerText = tabName.charAt(0).toUpperCase() + tabName.slice(1);
 }
 
-// ─── REALTIME FIRESTORE SUBSCRIPTIONS ────────────────────────────────────────
+// ─── REALTIME DATA SYNC (Render REST + WebSocket) ──────────────────────────
+
+async function refreshAllData() {
+  try {
+    const [auctionsRes, usersRes] = await Promise.all([
+      apiFetch("/auctions"),
+      apiFetch("/admin/users"),
+    ]);
+    rawAuctions = (auctionsRes || []).map(mapAuctionFromApi);
+    rawUsers = (usersRes || []).map(mapUserFromApi);
+    updateOverviewStats();
+    renderAuctionsTable();
+    renderUsersTable();
+  } catch (error) {
+    console.error("Data sync error:", error);
+    showToast("Error syncing Render/Neon backend", "error");
+  } finally {
+    showLoader(false);
+  }
+}
 
 function initRealtimeListeners() {
   showLoader(true);
-  
-  // Safe helper to parse Firestore Timestamp / Date / milliseconds
-  const getMillis = (val) => {
-    if (!val) return 0;
-    if (typeof val.toDate === "function") return val.toDate().getTime();
-    if (val instanceof Date) return val.getTime();
-    if (typeof val === "string") return new Date(val).getTime();
-    if (typeof val === "number") return val;
-    if (val.seconds !== undefined) return val.seconds * 1000 + (val.nanoseconds || 0) / 1000000;
-    return 0;
-  };
+  refreshAllData();
 
-  // 1. Auctions subscription (in-memory sort by createdAt desc)
-  const auctionsQuery = query(collection(db, "auctions"));
-  unsubscribeAuctions = onSnapshot(auctionsQuery, (snapshot) => {
-    rawAuctions = snapshot.docs.map(doc => ({ auctionId: doc.id, ...doc.data() }));
-    rawAuctions.sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
-    updateOverviewStats();
-    renderAuctionsTable();
-    showLoader(false);
-  }, (error) => {
-    console.error("Auctions subscription error:", error);
-    showToast("Error syncing auctions database", "error");
-    showLoader(false);
-  });
+  if (wsConnection) {
+    wsConnection.close();
+    wsConnection = null;
+  }
 
-  // 2. Users subscription (in-memory sort by createdAt desc)
-  const usersQuery = query(collection(db, "users"));
-  unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
-    rawUsers = snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() }));
-    rawUsers.sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
-    updateOverviewStats();
-    renderUsersTable();
-  }, (error) => {
-    console.error("Users subscription error:", error);
-    showToast("Error syncing users database", "error");
-  });
+  try {
+    wsConnection = new WebSocket(WS_URL);
+    wsConnection.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.event && msg.event !== "connected") {
+          refreshAllData();
+        }
+      } catch (_) {}
+    };
+  } catch (err) {
+    console.warn("WebSocket connection failed:", err);
+  }
 }
 
 function cleanupRealtimeListeners() {
+  if (wsConnection) {
+    wsConnection.close();
+    wsConnection = null;
+  }
   if (unsubscribeAuctions) {
     unsubscribeAuctions();
     unsubscribeAuctions = null;
@@ -593,38 +596,11 @@ btnConfirmRestart.addEventListener("click", async () => {
   const selectedDays = Number(document.querySelector(".duration-chip.active").getAttribute("data-days"));
   
   try {
-    const now = new Date();
-    const endTime = new Date(now.getTime() + selectedDays * 24 * 60 * 60 * 1000);
-    
-    // 1. Update main Auction document
-    const auctionRef = doc(db, "auctions", activeAuctionId);
-    
-    // Fetch auction to find startingBid
-    const auctionSnap = await getDoc(auctionRef);
-    if (!auctionSnap.exists()) throw new Error("Auction not found");
-    const startingBid = Number(auctionSnap.data().startingBid) || 0;
-
-    await updateDoc(auctionRef, {
-      status: "live",
-      startTime: now,
-      endTime: endTime,
-      currentBid: startingBid,
-      currentBidderId: null,
-      currentBidderName: null,
-      bidCount: 0
+    await apiFetch(`/auctions/${activeAuctionId}/restart`, {
+      method: "POST",
+      body: JSON.stringify({ duration_hours: selectedDays * 24 }),
     });
-
-    // 2. Fetch and delete previous bids subcollection docs
-    const bidsColRef = collection(db, "auctions", activeAuctionId, "bids");
-    const bidsSnap = await getDocs(bidsColRef);
-    if (bidsSnap.size > 0) {
-      const batch = writeBatch(db);
-      bidsSnap.forEach((doc) => {
-        batch.delete(doc.ref);
-      });
-      await batch.commit();
-    }
-
+    await refreshAllData();
     showToast("Auction restarted successfully!", "check_circle");
   } catch (error) {
     console.error("Failed to restart auction:", error);
@@ -645,31 +621,15 @@ if (btnRestartAll30d) {
     }
     showLoader(true);
     try {
-      const now = new Date();
-      const endTime = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-      const batch = writeBatch(db);
-
       for (const auction of rawAuctions) {
         const id = auction.auctionId || auction.id;
         if (!id) continue;
-        const auctionRef = doc(db, "auctions", id);
-        const startingBid = Number(auction.startingBid) || 0;
-        batch.update(auctionRef, {
-          status: "live",
-          startTime: now,
-          endTime: endTime,
-          currentBid: startingBid,
-          currentBidderId: null,
-          currentBidderName: null,
-          bidCount: 0
+        await apiFetch(`/auctions/${id}/restart`, {
+          method: "POST",
+          body: JSON.stringify({ duration_hours: 30 * 24 }),
         });
-
-        const bidsColRef = collection(db, "auctions", id, "bids");
-        const bidsSnap = await getDocs(bidsColRef);
-        bidsSnap.forEach((b) => batch.delete(b.ref));
       }
-
-      await batch.commit();
+      await refreshAllData();
       showToast(`Restarted ${rawAuctions.length} auctions for 30 days!`, "check_circle");
     } catch (error) {
       console.error("Failed to restart all auctions:", error);
@@ -824,37 +784,24 @@ if (btnSeedLots) {
         }
       ];
 
-      const batch = writeBatch(db);
       for (const lot of sampleLots) {
-        const ref = doc(db, "auctions", lot.id);
-        batch.set(ref, {
-          sellerId,
-          sellerName,
-          sellerAvatarUrl: null,
-          title: lot.title,
-          description: lot.description,
-          category: lot.category,
-          condition: lot.condition,
-          images: lot.images,
-          startingBid: lot.startingBid,
-          reservePrice: lot.reservePrice,
-          buyItNowPrice: lot.buyItNowPrice,
-          currentBid: lot.startingBid,
-          currentBidderId: null,
-          currentBidderName: null,
-          bidCount: 0,
-          bidderIds: [],
-          startTime: now,
-          endTime: end30d,
-          status: "live",
-          location: lot.location,
-          specifications: lot.specifications,
-          createdAt: now
-        }, { merge: true });
+        await apiFetch("/auctions", {
+          method: "POST",
+          body: JSON.stringify({
+            title: lot.title,
+            description: lot.description,
+            category: lot.category,
+            image_urls: lot.images,
+            starting_price: lot.startingBid,
+            buy_it_now_price: lot.buyItNowPrice,
+            start_time: now.toISOString(),
+            end_time: end30d.toISOString(),
+          }),
+        });
       }
 
-      await batch.commit();
-      showToast("Added 10 new sample lots with specifications!", "check_circle");
+      await refreshAllData();
+      showToast("Added 10 new sample lots to Neon!", "check_circle");
     } catch (error) {
       console.error("Failed to seed lots:", error);
       showToast("Error adding sample lots: " + error.message, "error");
@@ -909,28 +856,11 @@ btnConfirmBalance.addEventListener("click", async () => {
   showLoader(true);
 
   try {
-    const userDocRef = doc(db, "users", activeUserId);
-    const transId = crypto.randomUUID();
-    const transDocRef = doc(db, "transactions", transId);
-
-    // Apply adjustments using Transaction
-    await runTransaction(db, async (transaction) => {
-      // 1. Update wallet balance
-      transaction.update(userDocRef, {
-        walletBalance: newBalance
-      });
-
-      // 2. Create historical transaction doc
-      transaction.set(transDocRef, {
-        transactionId: transId,
-        userId: activeUserId,
-        type: actionType === "add" ? "Admin Deposit" : "Admin Withdrawal",
-        amount: amountChange,
-        date: new Date(),
-        status: "Completed"
-      });
+    await apiFetch(`/admin/users/${activeUserId}/balance`, {
+      method: "PATCH",
+      body: JSON.stringify({ wallet_balance: newBalance }),
     });
-
+    await refreshAllData();
     showToast("Balance adjusted successfully!", "check_circle");
   } catch (error) {
     console.error("Balance adjustment failed:", error);
@@ -971,10 +901,11 @@ btnConfirmRole.addEventListener("click", async () => {
   const selectedRole = document.querySelector(".role-select-btn.active").getAttribute("data-role");
 
   try {
-    const userDocRef = doc(db, "users", activeUserId);
-    await updateDoc(userDocRef, {
-      role: selectedRole
+    await apiFetch(`/admin/users/${activeUserId}/role`, {
+      method: "PATCH",
+      body: JSON.stringify({ role: selectedRole === "bidder" ? "user" : selectedRole }),
     });
+    await refreshAllData();
     showToast(`Role updated to ${selectedRole.toUpperCase()}!`, "check_circle");
   } catch (error) {
     console.error("Failed to update user role:", error);
@@ -1014,14 +945,12 @@ btnConfirmAction.addEventListener("click", async () => {
 
   try {
     if (activeConfirmAction === "cancel") {
-      const auctionRef = doc(db, "auctions", activeAuctionId);
-      await updateDoc(auctionRef, {
-        status: "cancelled"
-      });
+      await apiFetch(`/auctions/${activeAuctionId}/cancel`, { method: "POST" });
+      await refreshAllData();
       showToast("Auction cancelled successfully", "check_circle");
     } else if (activeConfirmAction === "delete") {
-      const auctionRef = doc(db, "auctions", activeAuctionId);
-      await deleteDoc(auctionRef);
+      await apiFetch(`/auctions/${activeAuctionId}`, { method: "DELETE" });
+      await refreshAllData();
       showToast("Auction deleted permanently", "check_circle");
     }
   } catch (error) {

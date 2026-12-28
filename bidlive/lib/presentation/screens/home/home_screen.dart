@@ -27,8 +27,10 @@ class HomeScreen extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: () async =>
-              ref.invalidate(liveAuctionsProvider(selectedCategory)),
+          onRefresh: () async {
+            await ref.read(auctionRepositoryProvider).syncExpiredAuctions();
+            ref.invalidate(liveAuctionsProvider(selectedCategory));
+          },
           child: CustomScrollView(
             slivers: [
               // App bar
