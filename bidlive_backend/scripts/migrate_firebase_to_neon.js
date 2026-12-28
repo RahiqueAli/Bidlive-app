@@ -24,19 +24,16 @@ if (!fs.existsSync(keyPath)) {
   process.exit(1);
 }
 
-let admin;
+let firestore;
 try {
-  admin = require('firebase-admin');
-} catch {
-  console.error('Install firebase-admin first: npm install --prefix bidlive_backend --no-save firebase-admin');
+  const { initializeApp, cert } = require('firebase-admin/app');
+  const { getFirestore } = require('firebase-admin/firestore');
+  initializeApp({ credential: cert(require(keyPath)) });
+  firestore = getFirestore();
+} catch (err) {
+  console.error('Failed to initialize firebase-admin:', err.message);
   process.exit(1);
 }
-
-admin.initializeApp({
-  credential: admin.credential.cert(require(keyPath)),
-});
-
-const firestore = admin.firestore();
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL?.includes('localhost')
@@ -71,12 +68,37 @@ function stableUuid(seed) {
 async function run() {
   console.log('Starting Firebase Firestore -> Neon migration...');
 
-  // 1. Users
+  // 1. Users (map Firebase uid -> Neon id, reusing existing row if email matches)
   const usersSnap = await firestore.collection('users').get();
+  const userIdMap = new Map();
   let userCount = 0;
   for (const doc of usersSnap.docs) {
     const d = doc.data();
     const email = (d.email || `${doc.id}@migrated.local`).toLowerCase();
+    const existingByEmail = await pool.query(
+      'SELECT id FROM users WHERE email = $1',
+      [email]
+    );
+    if (existingByEmail.rowCount > 0) {
+      const neonId = existingByEmail.rows[0].id;
+      userIdMap.set(doc.id, neonId);
+      await pool.query(
+        `UPDATE users
+         SET role = CASE WHEN $1 = 'admin' THEN 'admin' ELSE role END,
+             wallet_balance = GREATEST(wallet_balance, $2),
+             avatar_url = COALESCE(avatar_url, $3)
+         WHERE id = $4`,
+        [
+          d.role === 'admin' ? 'admin' : d.role === 'seller' ? 'seller' : 'user',
+          Number(d.walletBalance || 0),
+          d.avatarUrl || null,
+          neonId,
+        ]
+      );
+      userCount++;
+      continue;
+    }
+
     await pool.query(
       `INSERT INTO users (id, name, email, role, wallet_balance, fcm_token, avatar_url, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -96,9 +118,11 @@ async function run() {
         toDate(d.createdAt),
       ]
     );
+    userIdMap.set(doc.id, doc.id);
     userCount++;
   }
-  console.log(`Migrated ${userCount} users.`);
+  const mapUid = (uid) => (uid ? userIdMap.get(uid) || uid : null);
+  console.log(`Migrated/linked ${userCount} users.`);
 
   // 2. Auctions + subcollections (bids, comments, offers)
   const auctionsSnap = await firestore.collection('auctions').get();
@@ -110,11 +134,17 @@ async function run() {
   for (const doc of auctionsSnap.docs) {
     const d = doc.data();
     const auctionId = stableUuid(doc.id);
-    if (!d.sellerId) continue;
+    const sellerId = mapUid(d.sellerId);
+    if (!sellerId) continue;
 
     // Ensure seller row exists
-    const sellerCheck = await pool.query('SELECT id FROM users WHERE id = $1', [d.sellerId]);
+    const sellerCheck = await pool.query('SELECT id FROM users WHERE id = $1', [sellerId]);
     if (sellerCheck.rowCount === 0) continue;
+
+    const currentBidderId = mapUid(d.currentBidderId);
+    const bidderCheck = currentBidderId
+      ? await pool.query('SELECT id FROM users WHERE id = $1', [currentBidderId])
+      : { rowCount: 0 };
 
     await pool.query(
       `INSERT INTO auctions (
@@ -130,7 +160,7 @@ async function run() {
          end_time = EXCLUDED.end_time`,
       [
         auctionId,
-        d.sellerId,
+        sellerId,
         d.sellerName || null,
         d.sellerAvatarUrl || null,
         d.title || 'Untitled Auction',
@@ -142,7 +172,7 @@ async function run() {
         d.reservePrice != null ? Number(d.reservePrice) : null,
         d.buyItNowPrice != null ? Number(d.buyItNowPrice) : null,
         Number(d.currentBid ?? d.startingBid ?? 0),
-        d.currentBidderId || null,
+        bidderCheck.rowCount > 0 ? currentBidderId : null,
         d.currentBidderName || null,
         Number(d.bidCount || 0),
         d.status || 'live',
@@ -159,7 +189,10 @@ async function run() {
     const bidsSnap = await doc.ref.collection('bids').get();
     for (const b of bidsSnap.docs) {
       const bd = b.data();
-      if (!bd.bidderId) continue;
+      const bidderId = mapUid(bd.bidderId);
+      if (!bidderId) continue;
+      const bExists = await pool.query('SELECT id FROM users WHERE id = $1', [bidderId]);
+      if (bExists.rowCount === 0) continue;
       await pool.query(
         `INSERT INTO bids (id, auction_id, bidder_id, bidder_name, amount, is_auto_bid, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -167,7 +200,7 @@ async function run() {
         [
           stableUuid(`bid:${doc.id}:${b.id}`),
           auctionId,
-          bd.bidderId,
+          bidderId,
           bd.bidderName || 'Bidder',
           Number(bd.amount || 0),
           bd.isAutoBid === true,
@@ -181,7 +214,10 @@ async function run() {
     const commentsSnap = await doc.ref.collection('comments').get();
     for (const c of commentsSnap.docs) {
       const cd = c.data();
-      if (!cd.userId || !cd.text) continue;
+      const commentUserId = mapUid(cd.userId);
+      if (!commentUserId || !cd.text) continue;
+      const cExists = await pool.query('SELECT id FROM users WHERE id = $1', [commentUserId]);
+      if (cExists.rowCount === 0) continue;
       await pool.query(
         `INSERT INTO comments (id, auction_id, user_id, user_name, text, created_at)
          VALUES ($1,$2,$3,$4,$5,$6)
@@ -189,7 +225,7 @@ async function run() {
         [
           stableUuid(`comment:${doc.id}:${c.id}`),
           auctionId,
-          cd.userId,
+          commentUserId,
           cd.userName || 'User',
           String(cd.text),
           toDate(cd.timestamp || cd.createdAt),
@@ -202,7 +238,10 @@ async function run() {
     const offersSnap = await doc.ref.collection('offers').get();
     for (const o of offersSnap.docs) {
       const od = o.data();
-      if (!od.buyerId) continue;
+      const buyerId = mapUid(od.buyerId);
+      if (!buyerId) continue;
+      const oExists = await pool.query('SELECT id FROM users WHERE id = $1', [buyerId]);
+      if (oExists.rowCount === 0) continue;
       await pool.query(
         `INSERT INTO offers (id, auction_id, buyer_id, buyer_name, amount, note, status, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -210,7 +249,7 @@ async function run() {
         [
           stableUuid(`offer:${doc.id}:${o.id}`),
           auctionId,
-          od.buyerId,
+          buyerId,
           od.buyerName || 'Buyer',
           Number(od.amount || 0),
           od.note || null,
@@ -226,6 +265,7 @@ async function run() {
   // 3. Watchlist subcollections
   let watchCount = 0;
   for (const userDoc of usersSnap.docs) {
+    const wlUserId = mapUid(userDoc.id);
     const wlSnap = await userDoc.ref.collection('watchlist').get();
     for (const w of wlSnap.docs) {
       const auctionId = stableUuid(w.id);
@@ -233,7 +273,7 @@ async function run() {
       if (exists.rowCount === 0) continue;
       await pool.query(
         `INSERT INTO watchlist (user_id, auction_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-        [userDoc.id, auctionId]
+        [wlUserId, auctionId]
       );
       watchCount++;
     }
@@ -245,14 +285,17 @@ async function run() {
   let txCount = 0;
   for (const t of txSnap.docs) {
     const td = t.data();
-    if (!td.userId) continue;
+    const txUserId = mapUid(td.userId);
+    if (!txUserId) continue;
+    const uExists = await pool.query('SELECT id FROM users WHERE id = $1', [txUserId]);
+    if (uExists.rowCount === 0) continue;
     await pool.query(
       `INSERT INTO transactions (id, user_id, type, amount, description, created_at)
        VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (id) DO NOTHING`,
       [
         stableUuid(`tx:${t.id}`),
-        td.userId,
+        txUserId,
         td.type || 'Transaction',
         Number(td.amount || 0),
         td.status || null,
@@ -268,14 +311,17 @@ async function run() {
   let notifCount = 0;
   for (const n of notifSnap.docs) {
     const nd = n.data();
-    if (!nd.userId) continue;
+    const notifUserId = mapUid(nd.userId);
+    if (!notifUserId) continue;
+    const uExists = await pool.query('SELECT id FROM users WHERE id = $1', [notifUserId]);
+    if (uExists.rowCount === 0) continue;
     await pool.query(
       `INSERT INTO notifications (id, user_id, type, title, message, is_read, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (id) DO NOTHING`,
       [
         stableUuid(`notif:${n.id}`),
-        nd.userId,
+        notifUserId,
         nd.type || 'general',
         nd.title || '',
         nd.subtitle || nd.message || '',
