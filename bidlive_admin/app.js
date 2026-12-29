@@ -99,16 +99,13 @@ const elLogoutBtn = document.getElementById("logout-btn");
 
 // Modals Cache
 const elModalRestart = document.getElementById("modal-restart");
-const elModalBalance = document.getElementById("modal-balance");
 const elModalRole = document.getElementById("modal-role");
 const elModalConfirm = document.getElementById("modal-confirm");
 
 // Modal Buttons and Inputs
 const btnConfirmRestart = document.getElementById("confirm-restart-btn");
-const btnConfirmBalance = document.getElementById("confirm-balance-btn");
 const btnConfirmRole = document.getElementById("confirm-role-btn");
 const btnConfirmAction = document.getElementById("confirm-action-btn");
-const inputBalanceAmount = document.getElementById("balance-amount");
 
 // State for active items inside modals
 let activeAuctionId = null;
@@ -530,9 +527,6 @@ function renderUsersTable() {
           <button class="btn-icon action-role-btn" data-id="${u.uid}" data-name="${escapeHTML(u.name)}" title="Change Security Role">
             <span class="material-icons-round">badge</span>
           </button>
-          <button class="btn-icon btn-icon-success action-balance-btn" data-id="${u.uid}" data-name="${escapeHTML(u.name)}" title="Adjust Wallet Balance">
-            <span class="material-icons-round">account_balance_wallet</span>
-          </button>
         </div>
       </td>
     `;
@@ -540,10 +534,6 @@ function renderUsersTable() {
     // Hook listeners
     tr.querySelector(".action-role-btn").addEventListener("click", () => {
       openRoleModal(u.uid, u.name, u.role);
-    });
-
-    tr.querySelector(".action-balance-btn").addEventListener("click", () => {
-      openBalanceModal(u.uid, u.name, Number(u.walletBalance) || 0);
     });
 
     tbody.appendChild(tr);
@@ -810,66 +800,6 @@ if (btnSeedLots) {
     }
   });
 }
-
-// 2. Wallet Balance Modal Logic
-let userCurrentBalance = 0;
-function openBalanceModal(userId, name, currentBalance) {
-  activeUserId = userId;
-  userCurrentBalance = currentBalance;
-  document.getElementById("balance-user-name").innerText = name;
-  inputBalanceAmount.value = "";
-  
-  // Set default type to Add Funds
-  document.querySelectorAll(".type-btn").forEach(btn => btn.classList.remove("active"));
-  document.querySelector(".type-btn[data-type='add']").classList.add("active");
-
-  openModal(elModalBalance);
-}
-
-// Select adjust action type (add or deduct)
-document.querySelectorAll(".type-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".type-btn").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-  });
-});
-
-btnConfirmBalance.addEventListener("click", async () => {
-  if (!activeUserId) return;
-  const amount = parseFloat(inputBalanceAmount.value);
-
-  if (isNaN(amount) || amount <= 0) {
-    showToast("Please enter a valid amount", "error");
-    return;
-  }
-
-  const actionType = document.querySelector(".type-btn.active").getAttribute("data-type");
-  const amountChange = actionType === "add" ? amount : -amount;
-  const newBalance = userCurrentBalance + amountChange;
-
-  if (newBalance < 0) {
-    showToast("Failure: Balance cannot be adjusted below $0.00", "error");
-    return;
-  }
-
-  closeModal("modal-balance");
-  showLoader(true);
-
-  try {
-    await apiFetch(`/admin/users/${activeUserId}/balance`, {
-      method: "PATCH",
-      body: JSON.stringify({ wallet_balance: newBalance }),
-    });
-    await refreshAllData();
-    showToast("Balance adjusted successfully!", "check_circle");
-  } catch (error) {
-    console.error("Balance adjustment failed:", error);
-    showToast("Error updating wallet: " + error.message, "error");
-  } finally {
-    showLoader(false);
-    activeUserId = null;
-  }
-});
 
 // 3. User Role Modal Logic
 function openRoleModal(userId, name, currentRole) {

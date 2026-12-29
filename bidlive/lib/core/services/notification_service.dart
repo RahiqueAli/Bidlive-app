@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:intl/intl.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -35,12 +34,11 @@ class NotificationService {
   }
 
   Future<void> showBidNotification({
-    required double amount,
+    required String formattedAmount,
     required String auctionTitle,
   }) async {
     if (kIsWeb) return;
 
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
     
     const AndroidNotificationDetails androidPlatformChannelSpecifics =
         AndroidNotificationDetails(
@@ -60,7 +58,7 @@ class NotificationService {
     await flutterLocalNotificationsPlugin.show(
       DateTime.now().millisecond, // unique ID
       'Bid Placed Successfully! 🎉',
-      'You are now the highest bidder with ${currency.format(amount)} on $auctionTitle.',
+      'You are now the highest bidder with $formattedAmount on $auctionTitle.',
       platformChannelSpecifics,
     );
   }

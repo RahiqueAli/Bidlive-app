@@ -19,6 +19,7 @@ class AuctionEntity extends Equatable {
   final double? reservePrice;
   final double? buyItNowPrice;
   final double currentBid;
+  final double? publicBid;
   final String? currentBidderId;
   final String? currentBidderName;
   final int bidCount;
@@ -43,6 +44,7 @@ class AuctionEntity extends Equatable {
     this.reservePrice,
     this.buyItNowPrice,
     required this.currentBid,
+    this.publicBid,
     this.currentBidderId,
     this.currentBidderName,
     required this.bidCount,
@@ -74,5 +76,5 @@ class AuctionEntity extends Equatable {
   }
 
   @override
-  List<Object?> get props => [auctionId, currentBid, bidCount, status];
+  List<Object?> get props => [auctionId, currentBid, publicBid, bidCount, status];
 }

@@ -64,7 +64,7 @@ class _CountdownTimerState extends State<CountdownTimer> {
     }
 
     final isUrgent = _remaining.inMinutes <= 30;
-    final color = isUrgent ? AppTheme.error : AppTheme.primaryOrange;
+    final color = isUrgent ? AppTheme.error : context.palette.primary;
 
     if (widget.compact) {
       return Text(

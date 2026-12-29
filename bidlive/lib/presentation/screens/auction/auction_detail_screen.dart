@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import '../../widgets/lot_image.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/bid_rules.dart';
@@ -57,7 +57,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
   Widget build(BuildContext context) {
     final auctionAsync = ref.watch(auctionDetailProvider(widget.auctionId));
     final bidsAsync = ref.watch(auctionBidsProvider(widget.auctionId));
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.watch(currencyProvider);
 
     return Scaffold(
       body: auctionAsync.when(
@@ -67,17 +67,38 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
           slivers: [
             // Image gallery app bar
             SliverAppBar(
-              expandedHeight: 320,
+              expandedHeight: (MediaQuery.sizeOf(context).width * .72).clamp(285.0,450.0).toDouble(),
+              backgroundColor: context.palette.surfaceContainerLow,
+              foregroundColor: context.palette.onSurface,
               pinned: true,
+              leading: Center(child: IconButton.filledTonal(
+                onPressed: () => Navigator.maybePop(context),
+                icon: const BackButtonIcon(),
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              )),
               actions: [
-                IconButton(
+                TextButton(
+                  style: TextButton.styleFrom(
+                    backgroundColor: context.palette.surfaceContainerLow,
+                    foregroundColor: context.palette.primary,
+                    minimumSize: const Size(56, 40)),
+                  onPressed: () => ref.read(currencyProvider.notifier).toggle(),
+                  child: Text(currency.name.toUpperCase()),
+                ),
+                if (auction.isLive && auction.timeRemaining > Duration.zero)
+                  IconButton.filledTonal(
+                    tooltip: 'Compare with other lots',
+                    onPressed: () => context.push('/compare?lot=${auction.auctionId}'),
+                    icon: const Icon(Icons.compare_arrows_rounded),
+                  ),
+                IconButton.filledTonal(
                   icon: Icon(
                     _isInWatchlist ? Icons.favorite : Icons.favorite_outline,
                     color: _isInWatchlist ? AppTheme.error : null,
                   ),
                   onPressed: _toggleWatchlist,
                 ),
-                IconButton(
+                IconButton.filledTonal(
                   icon: const Icon(Icons.share_outlined),
                   onPressed: _shareAuction,
                 ),
@@ -85,19 +106,31 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
               flexibleSpace: FlexibleSpaceBar(
                 background: Stack(
                   children: [
-                    PageView.builder(
+                    if (auction.images.isEmpty)
+                      Positioned.fill(child: ColoredBox(color:context.palette.surfaceContainerHigh,
+                        child:Center(child:Icon(Icons.gavel_rounded,color:context.palette.primary,size:64))))
+                    else PageView.builder(
                       itemCount: auction.images.length,
                       onPageChanged: (i) =>
                           setState(() => _currentImageIndex = i),
-                      itemBuilder: (_, i) => CachedNetworkImage(
+                      itemBuilder: (_, i) => LotImage(
                         imageUrl: auction.images[i],
                         fit: BoxFit.cover,
-                        placeholder: (_, __) => Container(color: Colors.grey[200]),
+                        placeholder: (_, __) => Container(color: context.palette.surfaceContainerHigh),
                         errorWidget: (_, __, ___) =>
-                            Container(color: Colors.grey[200],
+                            Container(color: context.palette.surfaceContainerHigh,
                                 child: const Icon(Icons.broken_image_outlined)),
                       ),
                     ),
+                    const Positioned.fill(child: IgnorePointer(child:DecoratedBox(
+                      decoration:BoxDecoration(gradient:LinearGradient(
+                        begin:Alignment.topCenter,end:Alignment.bottomCenter,
+                        stops:[0,.30,.54,1],
+                        colors:[Color(0xaa090610),Colors.transparent,Colors.transparent,Color(0xf5090610)]))))),
+                    Positioned(bottom:auction.images.length > 1 ? 40 : 18,left:20,right:20,
+                      child: IgnorePointer(child: Text(auction.title,maxLines:2,overflow:TextOverflow.ellipsis,
+                        style:const TextStyle(color:Colors.white,fontSize:26,height:1.14,fontWeight:FontWeight.w700,
+                          shadows:[Shadow(color:Colors.black,blurRadius:12)])))),
                     // Image indicator dots
                     if (auction.images.length > 1)
                       Positioned(
@@ -135,33 +168,25 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                     Wrap(
                       spacing: 8,
                       children: [
-                        _Chip(label: auction.category, color: AppTheme.primaryOrange),
+                        _Chip(label: auction.category, color: context.palette.primary),
                         _Chip(label: auction.conditionLabel, color: Colors.blue),
                       ],
                     ).animate().fadeIn(duration: 300.ms),
 
-                    const SizedBox(height: 12),
-                    Hero(
-                      tag: 'auction_title_${auction.auctionId}',
-                      child: Text(auction.title,
-                          style: Theme.of(context).textTheme.headlineLarge),
-                    ).animate().fadeIn(delay: 50.ms),
-
-                    const SizedBox(height: 20),
-
+                    const SizedBox(height: 16),
                     // Bid info card
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           colors: [
-                            AppTheme.primaryOrange.withOpacity(0.1),
-                            AppTheme.primaryOrange.withOpacity(0.05),
+                            const Color(0x249333ea),
+                            const Color(0x108b5cf6),
                           ],
                         ),
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                            color: AppTheme.primaryOrange.withOpacity(0.2)),
+                            color: const Color(0x558b5cf6)),
                       ),
                       child: Row(
                         children: [
@@ -169,15 +194,17 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Current bid',
+                                Text(auction.publicBid != null && auction.currentBid > auction.publicBid! ? 'Practice bid' : 'Current bid',
                                     style: Theme.of(context).textTheme.bodySmall),
                                 Text(
                                   currency.format(auction.currentBid),
                                   style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                                    color: AppTheme.primaryOrange,
+                                    color: context.palette.primary,
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
+                                if (auction.publicBid != null && auction.currentBid > auction.publicBid!)
+                                  Text('Live: ${currency.format(auction.publicBid!)}',style:Theme.of(context).textTheme.bodySmall),
                                 if (auction.currentBidderName != null)
                                   Text('by ${auction.currentBidderName}',
                                       style: Theme.of(context).textTheme.bodySmall),
@@ -187,7 +214,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              Text('${auction.bidCount} bids',
+                              Text('${auction.bidCount} ${auction.bidCount == 1 ? 'bid' : 'bids'}',
                                   style: Theme.of(context).textTheme.bodyMedium
                                       ?.copyWith(fontWeight: FontWeight.w600)),
                               const SizedBox(height: 8),
@@ -231,7 +258,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                         _SpecCard(
                           icon: Icons.trending_up,
                           label: 'IPL Bid Step',
-                          value: BidRules.tierLabel(auction.currentBid),
+                          value: '${BidRules.tierLabel(auction.currentBid)} (+${currency.format(BidRules.nextIncrement(auction.currentBid))})',
                         ),
                         _SpecCard(
                           icon: Icons.shield_outlined,
@@ -301,7 +328,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                       _DetailRow(
                         icon: Icons.bolt_outlined,
                         label: 'Buy It Now',
-                        value: currency.format(auction.buyItNowPrice),
+                        value: currency.format(auction.buyItNowPrice!),
                         valueColor: AppTheme.success,
                       ),
 
@@ -398,7 +425,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                                 )
                               : const Icon(Icons.send, size: 18),
                           style: IconButton.styleFrom(
-                            backgroundColor: AppTheme.primaryOrange,
+                            backgroundColor: AppTheme.brand,
                             foregroundColor: Colors.white,
                           ),
                         ),
@@ -430,7 +457,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: isSellerComment
-                                          ? AppTheme.primaryOrange.withOpacity(0.4)
+                                          ? context.palette.primary.withOpacity(0.4)
                                           : Theme.of(context)
                                               .dividerColor
                                               .withOpacity(0.12),
@@ -453,7 +480,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                                               padding: const EdgeInsets.symmetric(
                                                   horizontal: 6, vertical: 2),
                                               decoration: BoxDecoration(
-                                                color: AppTheme.primaryOrange,
+                                                color: context.palette.primary,
                                                 borderRadius:
                                                     BorderRadius.circular(6),
                                               ),
@@ -525,7 +552,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                   Expanded(
                     child: PrimaryButton(
                       label:
-                          'Raise Paddle • ${NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(BidRules.minimumNextBid(auction.currentBid))} (+${NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(BidRules.nextIncrement(auction.currentBid))})',
+                          'Bid ${currency.format(BidRules.minimumNextBid(auction.currentBid))}',
                       onPressed: () => _showBidSheet(context, auction),
                       isFullWidth: true,
                     ),
@@ -536,8 +563,8 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                     onPressed: () => _showMakeOfferSheet(context, auction),
                     icon: const Icon(Icons.handshake_outlined),
                     style: IconButton.styleFrom(
-                      side: const BorderSide(color: AppTheme.primaryOrange),
-                      foregroundColor: AppTheme.primaryOrange,
+                      side: BorderSide(color: context.palette.primary),
+                      foregroundColor: context.palette.primary,
                       padding: const EdgeInsets.all(14),
                     ),
                   ),
@@ -547,8 +574,8 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                     onPressed: () => _showAutoBidSheet(context, auction),
                     icon: const Icon(Icons.smart_toy_outlined),
                     style: IconButton.styleFrom(
-                      side: const BorderSide(color: AppTheme.primaryOrange),
-                      foregroundColor: AppTheme.primaryOrange,
+                      side: BorderSide(color: context.palette.primary),
+                      foregroundColor: context.palette.primary,
                       padding: const EdgeInsets.all(14),
                     ),
                   ),
@@ -639,9 +666,10 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
   Future<void> _confirmBuyNow(
       BuildContext context, AuctionEntity auction, double walletBalance) async {
     final buyPrice = auction.buyItNowPrice ?? 0.0;
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.read(currencyProvider);
 
-    if (buyPrice > walletBalance) {
+    final demo = ref.read(localMarketProvider) != null;
+    if (!demo && buyPrice > walletBalance) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Insufficient wallet balance to buy now. Redirecting...'),
@@ -662,7 +690,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Confirm Purchase'),
         content: Text(
-          'Buy "${auction.title}" immediately for ${currency.format(buyPrice)}? '
+          demo ? 'Practice purchase only. No money will be charged.' : 'Buy "${auction.title}" immediately for ${currency.format(buyPrice)}? '
           'This amount will be deducted from your wallet.',
         ),
         actions: [
@@ -683,6 +711,10 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
     final result =
         await ref.read(auctionRepositoryProvider).buyNow(auction.auctionId);
     if (!mounted) return;
+    if (result.isRight()) {
+      ref.invalidate(currentUserProvider);
+      ref.invalidate(userTransactionsProvider);
+    }
 
     result.fold(
       (f) => ScaffoldMessenger.of(context).showSnackBar(
@@ -690,7 +722,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
       ),
       (_) => ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Purchased "${auction.title}" for ${currency.format(buyPrice)}! 🎉'),
+          content: Text(demo ? 'Practice purchase saved locally.' : 'Purchased "${auction.title}" for ${currency.format(buyPrice)}! 🎉'),
           backgroundColor: AppTheme.success,
         ),
       ),
@@ -698,9 +730,9 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
   }
 
   void _showMakeOfferSheet(BuildContext context, AuctionEntity auction) {
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.read(currencyProvider);
     final offerCtrl =
-        TextEditingController(text: auction.currentBid.toStringAsFixed(0));
+        TextEditingController(text: currency.input(auction.currentBid));
     final noteCtrl = TextEditingController();
     bool isLoading = false;
 
@@ -728,14 +760,14 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
               const SizedBox(height: 16),
               TextField(
                 controller: offerCtrl,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 autofocus: true,
                 style: Theme.of(context)
                     .textTheme
                     .headlineLarge
-                    ?.copyWith(color: AppTheme.primaryOrange),
+                    ?.copyWith(color: context.palette.primary),
                 decoration: InputDecoration(
-                  prefixText: '\$ ',
+                  prefixText: '${currency.symbol} ',
                   labelText: 'Offer Amount',
                   helperText:
                       'Current bid: ${currency.format(auction.currentBid)}',
@@ -757,7 +789,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                   onPressed: isLoading
                       ? null
                       : () async {
-                          final amount = double.tryParse(offerCtrl.text) ?? 0;
+                          final amount = currency.parseUsd(offerCtrl.text) ?? 0;
                           if (amount <= 0) return;
                           setModalState(() => isLoading = true);
                           final result = await ref
@@ -802,9 +834,9 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
   }
 
   void _showAutoBidSheet(BuildContext context, AuctionEntity auction) {
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.read(currencyProvider);
     final minMax = auction.currentBid + 5;
-    final controller = TextEditingController(text: minMax.toStringAsFixed(0));
+    final controller = TextEditingController(text: currency.input(minMax));
     bool isLoading = false;
 
     showModalBottomSheet(
@@ -825,18 +857,18 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                   style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 6),
               Text(
-                'We will automatically counter-bid in \$1 increments up to your maximum limit.',
+                'We will automatically counter-bid in ${currency.format(1)} increments up to your maximum limit.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 16),
               TextFormField(
                 controller: controller,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 autofocus: true,
                 style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                    color: AppTheme.primaryOrange),
+                    color: context.palette.primary),
                 decoration: InputDecoration(
-                  prefixText: '\$ ',
+                  prefixText: '${currency.symbol} ',
                   helperText:
                       'Must be above current bid (${currency.format(auction.currentBid)})',
                 ),
@@ -850,7 +882,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                       ? null
                       : () async {
                           final maxAmount =
-                              double.tryParse(controller.text) ?? 0;
+                              currency.parseUsd(controller.text) ?? 0;
                           if (maxAmount <= auction.currentBid) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
@@ -900,11 +932,11 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
   }
 
   void _showBidSheet(BuildContext context, AuctionEntity auction) {
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.read(currencyProvider);
     final step = BidRules.nextIncrement(auction.currentBid);
     final minBid = BidRules.minimumNextBid(auction.currentBid);
     final quickOptions = BidRules.quickBidOptions(auction.currentBid);
-    final controller = TextEditingController(text: minBid.toStringAsFixed(0));
+    final controller = TextEditingController(text: currency.input(minBid));
     bool isLoading = false;
 
     showModalBottomSheet(
@@ -941,15 +973,15 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
               const SizedBox(height: 20),
               TextFormField(
                 controller: controller,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 autofocus: true,
                 style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                    color: AppTheme.primaryOrange),
+                    color: context.palette.primary),
                 decoration: InputDecoration(
-                  prefixText: '\$ ',
+                  prefixText: '${currency.symbol} ',
                   prefixStyle: Theme.of(context).textTheme.headlineLarge
-                      ?.copyWith(color: AppTheme.primaryOrange),
-                  hintText: minBid.toStringAsFixed(0),
+                      ?.copyWith(color: context.palette.primary),
+                  hintText: currency.input(minBid),
                   helperText: 'Minimum bid: ${currency.format(minBid)}',
                 ),
               ),
@@ -962,7 +994,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                     .map((amount) => ActionChip(
                           label: Text(currency.format(amount)),
                           onPressed: () =>
-                              controller.text = amount.toStringAsFixed(0),
+                              controller.text = currency.input(amount),
                         ))
                     .toList(),
               ),
@@ -976,7 +1008,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                       ? null
                       : () async {
                           final amount =
-                              double.tryParse(controller.text) ?? 0;
+                              currency.parseUsd(controller.text) ?? 0;
                           if (amount < minBid) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
@@ -999,7 +1031,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                           // Check user's wallet balance
                           final currentUser = ref.read(currentUserProvider).value;
                           final walletBalance = currentUser?.walletBalance ?? 0.0;
-                          if (amount > walletBalance) {
+                          if (ref.read(localMarketProvider) == null && amount > walletBalance) {
                             Navigator.pop(ctx); // Close the bottom sheet
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -1045,7 +1077,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                               
                               // Trigger Local Notification
                               NotificationService().showBidNotification(
-                                amount: amount,
+                                formattedAmount: currency.format(amount),
                                 auctionTitle: auction.title,
                               );
                             },
@@ -1056,7 +1088,7 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                           width: 20, height: 20,
                           child: CircularProgressIndicator(
                               color: Colors.white, strokeWidth: 2))
-                      : const Text('Confirm Bid'),
+                      : Text(ref.read(localMarketProvider) != null ? 'Confirm Bid' : 'Confirm Bid'),
                 ),
               ),
             ],
@@ -1171,7 +1203,7 @@ class _OffersSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final offersAsync = ref.watch(auctionOffersProvider(auction.auctionId));
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final currency = ref.watch(currencyProvider);
 
     return offersAsync.when(
       loading: () => const SizedBox.shrink(),
@@ -1186,7 +1218,7 @@ class _OffersSection extends ConsumerWidget {
             const SizedBox(height: 10),
             ...offers.take(5).map((o) {
               final status = o['status'] as String;
-              final amount = (o['amount'] as num).toDouble();
+              final amount = double.parse(o['amount'].toString());
               final statusColor = status == 'accepted'
                   ? AppTheme.success
                   : status == 'declined'
@@ -1362,7 +1394,7 @@ class _SpecCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(icon, size: 15, color: AppTheme.primaryOrange),
+              Icon(icon, size: 15, color: context.palette.primary),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -1443,14 +1475,14 @@ class _DetailRow extends StatelessWidget {
   }
 }
 
-class _BidRow extends StatelessWidget {
+class _BidRow extends ConsumerWidget {
   final dynamic bid;
   final int index;
   const _BidRow({required this.bid, required this.index});
 
   @override
-  Widget build(BuildContext context) {
-    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final currency = ref.watch(currencyProvider);
     final isTopBid = index == 0;
 
     return Container(
@@ -1458,11 +1490,11 @@ class _BidRow extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: isTopBid
-            ? AppTheme.primaryOrange.withOpacity(0.08)
+            ? context.palette.primary.withOpacity(0.08)
             : Theme.of(context).cardTheme.color,
         borderRadius: BorderRadius.circular(10),
         border: isTopBid
-            ? Border.all(color: AppTheme.primaryOrange.withOpacity(0.3))
+            ? Border.all(color: context.palette.primary.withOpacity(0.3))
             : null,
       ),
       child: Row(
@@ -1471,7 +1503,7 @@ class _BidRow extends StatelessWidget {
             width: 32, height: 32,
             decoration: BoxDecoration(
               color: isTopBid
-                  ? AppTheme.primaryOrange
+                  ? AppTheme.brand
                   : Colors.grey.withOpacity(0.2),
               shape: BoxShape.circle,
             ),
@@ -1505,7 +1537,7 @@ class _BidRow extends StatelessWidget {
             child: Text(
               currency.format(bid.amount),
               style: TextStyle(
-                color: isTopBid ? AppTheme.primaryOrange : null,
+                color: isTopBid ? context.palette.primary : null,
                 fontWeight: FontWeight.w700,
                 fontSize: 15,
               ),

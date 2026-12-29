@@ -1,11 +1,10 @@
 // lib/presentation/screens/auction/create_auction_screen.dart
 
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:go_router/go_router.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/auction_entity.dart';
@@ -32,9 +31,9 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
 
   String _selectedCategory = AppConstants.categories[1];
   String _selectedCondition = AppConstants.conditions[0];
-  DateTime _startTime = DateTime.now().add(const Duration(hours: 1));
+  DateTime _startTime = DateTime.now();
   DateTime _endTime = DateTime.now().add(const Duration(days: 3));
-  final List<File> _images = [];
+  final List<Uint8List> _images = [];
   bool _isLoading = false;
 
   @override
@@ -49,10 +48,15 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
     if (_images.length >= AppConstants.maxImagesPerAuction) return;
     final picker = ImagePicker();
     final remaining = AppConstants.maxImagesPerAuction - _images.length;
-    final files = await picker.pickMultiImage(limit: remaining);
-    setState(() {
-      _images.addAll(files.map((f) => File(f.path)));
-    });
+    final files = await picker.pickMultiImage(limit: remaining > 1 ? remaining : null,
+      maxWidth: 1080, maxHeight: 1080, imageQuality: 75);
+    final images = await Future.wait(files.take(remaining).map((f) => f.readAsBytes()));
+    if (!mounted) return;
+    if ([..._images, ...images].fold<int>(0, (n, bytes) => n + bytes.length) > 2000000) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose smaller photos (2 MB total).')));
+      return;
+    }
+    setState(() => _images.addAll(images));
   }
 
   Future<void> _submit() async {
@@ -66,6 +70,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
     setState(() => _isLoading = true);
 
     final user = ref.read(currentUserProvider).value!;
+    final currency = ref.read(currencyProvider);
     final auction = AuctionEntity(
       auctionId: '',
       sellerId: user.uid,
@@ -75,13 +80,14 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
       description: _descCtrl.text.trim(),
       category: _selectedCategory,
       condition: _conditionFromString(_selectedCondition),
-      images: [],
-      startingBid: double.parse(_startBidCtrl.text),
+      images: _images.map((bytes) => Uri.dataFromBytes(bytes,
+        mimeType: bytes.length > 3 && bytes[0] == 137 ? 'image/png' : 'image/jpeg').toString()).toList(),
+      startingBid: currency.parseUsd(_startBidCtrl.text)!,
       reservePrice: _reserveCtrl.text.isNotEmpty
-          ? double.tryParse(_reserveCtrl.text) : null,
+          ? currency.parseUsd(_reserveCtrl.text) : null,
       buyItNowPrice: _buyNowCtrl.text.isNotEmpty
-          ? double.tryParse(_buyNowCtrl.text) : null,
-      currentBid: double.parse(_startBidCtrl.text),
+          ? currency.parseUsd(_buyNowCtrl.text) : null,
+      currentBid: currency.parseUsd(_startBidCtrl.text)!,
       bidCount: 0,
       startTime: _startTime,
       endTime: _endTime,
@@ -92,17 +98,17 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
     );
 
     final result = await ref.read(auctionRepositoryProvider)
-        .createAuction(auction, _images);
+        .createAuction(auction);
 
-    setState(() => _isLoading = false);
     if (!mounted) return;
+    setState(() => _isLoading = false);
     result.fold(
       (f) => ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(f.message), backgroundColor: AppTheme.error)),
       (_) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Item listed! View it under My Auctions.'),
+          SnackBar(
+            content: Text(ref.read(localMarketProvider) != null ? 'Saved to My Auctions on this device only.' : 'Item listed! View it under My Auctions.'),
             backgroundColor: AppTheme.success,
           ),
         );
@@ -122,10 +128,16 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final currency = ref.watch(currencyProvider);
+    String? validatePrice(String? input) {
+      if (input == null || input.trim().isEmpty) return null;
+      final value = currency.parseUsd(input);
+      return value == null || value <= 0 ? 'Enter a valid price' : null;
+    }
     return LoadingOverlay(
       isLoading: _isLoading,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Create Auction')),
+        appBar: AppBar(title: Text(ref.watch(localMarketProvider) != null ? 'Create Auction · Local demo' : 'Create Auction')),
         body: Form(
           key: _formKey,
           child: SingleChildScrollView(
@@ -147,21 +159,21 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                           width: 100, height: 100,
                           margin: const EdgeInsets.only(right: 8),
                           decoration: BoxDecoration(
-                            color: Colors.grey[100],
+                            color: context.palette.surfaceContainer,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color: AppTheme.primaryOrange.withOpacity(0.4),
+                                color: context.palette.primary.withOpacity(0.4),
                                 style: BorderStyle.solid),
                           ),
-                          child: const Column(
+                          child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(Icons.add_photo_alternate_outlined,
-                                  color: AppTheme.primaryOrange),
+                                  color: context.palette.primary),
                               SizedBox(height: 4),
                               Text('Add Photo',
                                   style: TextStyle(fontSize: 11,
-                                      color: AppTheme.primaryOrange)),
+                                      color: context.palette.primary)),
                             ],
                           ),
                         ),
@@ -174,7 +186,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(12),
                               image: DecorationImage(
-                                image: FileImage(e.value), fit: BoxFit.cover),
+                                image: MemoryImage(e.value), fit: BoxFit.cover),
                             ),
                           ),
                           Positioned(
@@ -232,23 +244,22 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                 _SectionHeader('Pricing'),
                 const SizedBox(height: 12),
                 CustomTextField(controller: _startBidCtrl,
-                    label: 'Starting bid (\$)', hint: '0',
-                    keyboardType: TextInputType.number,
-                    prefixIcon: Icons.attach_money,
+                    label: 'Starting bid (${currency.symbol})', hint: '0',
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    prefixIcon: currency == AppCurrency.inr ? Icons.currency_rupee : Icons.attach_money,
                     validator: (v) {
                       if (v == null || v.isEmpty) return 'Required';
-                      if (double.tryParse(v) == null) return 'Enter valid amount';
-                      return null;
+                      return validatePrice(v);
                     }),
                 const SizedBox(height: 12),
                 Row(children: [
                   Expanded(child: CustomTextField(controller: _reserveCtrl,
-                      label: 'Reserve price (\$)', hint: 'Optional',
-                      keyboardType: TextInputType.number, prefixIcon: Icons.lock_outline)),
+                      label: 'Reserve price (${currency.symbol})', hint: 'Optional', validator: validatePrice,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true), prefixIcon: Icons.lock_outline)),
                   const SizedBox(width: 12),
                   Expanded(child: CustomTextField(controller: _buyNowCtrl,
-                      label: 'Buy It Now (\$)', hint: 'Optional',
-                      keyboardType: TextInputType.number, prefixIcon: Icons.bolt_outlined)),
+                      label: 'Buy It Now (${currency.symbol})', hint: 'Optional', validator: validatePrice,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true), prefixIcon: Icons.bolt_outlined)),
                 ]),
                 const SizedBox(height: 24),
 
@@ -344,8 +355,7 @@ class _DateTimeRow extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF2A2A2A) : const Color(0xFFF2F2F2),
+          color: context.palette.surfaceContainer,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(

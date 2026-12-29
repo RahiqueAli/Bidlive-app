@@ -1,6 +1,7 @@
 // lib/presentation/widgets/skeleton_card.dart
 
 import 'package:flutter/material.dart';
+import 'package:bidlive/core/theme/app_theme.dart';
 import 'package:shimmer/shimmer.dart';
 
 class SkeletonCard extends StatelessWidget {
@@ -9,8 +10,8 @@ class SkeletonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Shimmer.fromColors(
-      baseColor: Colors.grey[300]!,
-      highlightColor: Colors.grey[100]!,
+      baseColor: context.palette.surfaceContainerHigh,
+      highlightColor: context.palette.surfaceContainerLow,
       child: Container(
         decoration: BoxDecoration(
           color: Colors.white,

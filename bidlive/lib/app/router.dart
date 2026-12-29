@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../presentation/providers/app_providers.dart';
 import '../presentation/screens/auth/login_screen.dart';
+import '../presentation/screens/auth/welcome_screen.dart';
 import '../presentation/screens/auth/register_screen.dart';
 
 import '../presentation/screens/home/home_screen.dart';
 import '../presentation/screens/home/explore_screen.dart';
 import '../presentation/screens/auction/auction_detail_screen.dart';
+import '../presentation/screens/auction/compare_screen.dart';
 import '../presentation/screens/auction/create_auction_screen.dart';
 import '../presentation/screens/home/shell_screen.dart';
 import '../presentation/screens/bids/my_bids_screen.dart';
@@ -26,7 +28,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final hasError = authState.hasError;
       final path = state.uri.path;
 
-      // While Firebase Auth is restoring the saved session, stay on /splash
+      // While BidLive is restoring the saved session, stay on /splash
       // instead of prematurely redirecting a signed-in user to /login.
       if (isLoading) {
         return path == '/splash' ? null : '/splash';
@@ -34,13 +36,13 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       // If loading finished or errored, redirect away from splash
       if (path == '/splash') {
-        return (isLoggedIn && !hasError) ? '/' : '/login';
+        return (isLoggedIn && !hasError) ? '/' : '/welcome';
       }
 
-      final authRoutes = ['/login', '/register', '/forgot-password', '/splash'];
+      final authRoutes = ['/welcome', '/login', '/register', '/forgot-password', '/splash'];
       final isOnAuthRoute = authRoutes.contains(path);
 
-      if (!isLoggedIn && !isOnAuthRoute) return '/login';
+      if (!isLoggedIn && !isOnAuthRoute) return '/welcome';
       if (isLoggedIn && isOnAuthRoute) return '/';
 
       return null;
@@ -49,6 +51,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/splash',
         builder: (_, __) => const SplashScreen(),
+      ),
+      GoRoute(
+        path: '/welcome',
+        builder: (_, __) => const WelcomeScreen(),
       ),
       GoRoute(
         path: '/login',
@@ -91,6 +97,13 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       // Standalone screens
       GoRoute(
+        path: '/compare',
+        builder: (_, state) => CompareScreen(
+          watchlistOnly: state.uri.queryParameters['from'] == 'watchlist',
+          initialId: state.uri.queryParameters['lot'],
+        ),
+      ),
+      GoRoute(
         path: '/auction/:id',
         builder: (_, state) => AuctionDetailScreen(
           auctionId: state.pathParameters['id']!,
@@ -119,13 +132,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/watchlist',
         builder: (_, __) => const WatchlistScreen(),
-      ),
-      GoRoute(
-        path: '/payment-method',
-        builder: (context, state) {
-          final amount = state.extra as double? ?? 0.0;
-          return PaymentMethodScreen(amount: amount);
-        },
       ),
     ],
   );

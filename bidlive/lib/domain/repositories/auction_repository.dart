@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:dartz/dartz.dart';
 import '../entities/auction_entity.dart';
 import '../entities/bid_entity.dart';
@@ -21,7 +20,7 @@ abstract class AuctionRepository {
     double? maxPrice,
     String? sortBy,
   });
-  Future<Either<Failure, String>> createAuction(AuctionEntity auction, List<File> images);
+  Future<Either<Failure, String>> createAuction(AuctionEntity auction);
   Future<Either<Failure, void>> updateAuction(AuctionEntity auction);
   Future<Either<Failure, void>> cancelAuction(String auctionId);
   Future<Either<Failure, void>> restartAuction(String auctionId, Duration newDuration);

@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/auction_entity.dart';
 import '../../providers/app_providers.dart';
 import '../../widgets/auction_card.dart';
+import 'bid_activity.dart';
 import '../../widgets/custom_text_field.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/loading_overlay.dart';
@@ -82,11 +83,8 @@ class _BidList extends StatelessWidget {
       );
     }
     return GridView.builder(
-      padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2, crossAxisSpacing: 12,
-        mainAxisSpacing: 12, mainAxisExtent: 280,
-      ),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 16),
+      gridDelegate: AuctionCard.grid(context),
       itemCount: auctions.length,
       itemBuilder: (_, i) => AuctionCard(auction: auctions[i], index: i),
     );
@@ -142,22 +140,53 @@ class NotificationsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(currentUserProvider).value;
-    final notificationsAsync = ref.watch(userNotificationsProvider);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notifications'),
-        actions: [
-          TextButton(
-            onPressed: user != null
-                ? () => ref.read(userRepositoryProvider).markAllNotificationsRead(user.uid)
-                : null,
-            child: const Text('Mark all read'),
-          ),
-        ],
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Alerts'),
+          actions: const [_AlertActions()],
+          bottom: const TabBar(tabs: [
+            Tab(text: 'My alerts'),
+            Tab(text: 'Bid activity'),
+          ]),
+        ),
+        body: const TabBarView(children: [_PersonalAlerts(), BidActivity()]),
       ),
-      body: notificationsAsync.when(
+    );
+  }
+}
+
+class _AlertActions extends ConsumerWidget {
+  const _AlertActions();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tabs = DefaultTabController.of(context);
+    final user = ref.watch(currentUserProvider).value;
+    return ListenableBuilder(listenable: tabs, builder: (context, _) {
+      if (tabs.index == 1) {
+        return IconButton(
+          tooltip: 'Refresh bid activity',
+          icon: const Icon(Icons.refresh_rounded),
+          onPressed: () => ref.invalidate(bidActivityProvider),
+        );
+      }
+      return TextButton(
+        onPressed: user == null ? null : () =>
+            ref.read(userRepositoryProvider).markAllNotificationsRead(user.uid),
+        child: const Text('Mark all read'),
+      );
+    });
+  }
+}
+
+class _PersonalAlerts extends ConsumerWidget {
+  const _PersonalAlerts();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref.watch(userNotificationsProvider).when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Error: $e')),
         data: (notifications) {
@@ -178,7 +207,7 @@ class NotificationsScreen extends ConsumerWidget {
             );
           }
           return ListView.builder(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 16),
             itemCount: notifications.length,
             itemBuilder: (_, i) {
               final n = notifications[i];
@@ -199,7 +228,7 @@ class NotificationsScreen extends ConsumerWidget {
                   break;
                 default:
                   icon = Icons.notifications;
-                  color = AppTheme.primaryOrange;
+                  color = context.palette.primary;
               }
               final ago = DateTime.now().difference(n.timestamp);
               String timeStr;
@@ -234,7 +263,6 @@ class NotificationsScreen extends ConsumerWidget {
             },
           );
         },
-      ),
     );
   }
 }
@@ -312,7 +340,7 @@ class ProfileScreen extends ConsumerWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 116),
+        padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.paddingOf(context).bottom + 20),
         children: [
           // Avatar + name
           Center(
@@ -322,7 +350,7 @@ class ProfileScreen extends ConsumerWidget {
                   radius: 48,
                   backgroundImage: user?.avatarUrl != null
                       ? NetworkImage(user!.avatarUrl!) : null,
-                  backgroundColor: AppTheme.primaryOrange,
+                  backgroundColor: AppTheme.brand,
                   child: user?.avatarUrl == null
                       ? Text(user?.name.substring(0, 1).toUpperCase() ?? 'U',
                           style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w700))
@@ -359,7 +387,7 @@ class ProfileScreen extends ConsumerWidget {
               Expanded(child: _StatCard(label: 'Role',
                   value: (user?.role.name ?? 'bidder').toUpperCase(),
                   icon: Icons.badge_outlined,
-                  color: AppTheme.primaryOrange)),
+                  color: context.palette.primary)),
             ],
           ),
           const SizedBox(height: 20),
@@ -400,7 +428,7 @@ class ProfileScreen extends ConsumerWidget {
                   onChanged: (v) => ref
                       .read(notificationsEnabledProvider.notifier)
                       .toggle(v),
-                  activeColor: AppTheme.primaryOrange,
+                  activeColor: AppTheme.brand,
                 )),
             _MenuItem(icon: isDark ? Icons.light_mode : Icons.dark_mode,
                 label: isDark ? 'Light Mode' : 'Dark Mode',
@@ -415,7 +443,7 @@ class ProfileScreen extends ConsumerWidget {
               onTap: () => _showInfoSheet(
                 context,
                 'Help & FAQ',
-                '• How do I place a bid?\nTop up your wallet and tap Place Bid on any live auction.\n\n'
+                '• How do I place a bid?\nUse verified wallet funds for real bids. Demo bids require no payment.\n\n'
                 '• What is Auto-Bid?\nSet a maximum limit and BidLive automatically counter-bids for you in \$1 increments.\n\n'
                 '• How does Buy Now work?\nPurchase an item immediately at the Buy It Now price using your wallet balance.',
               ),
@@ -426,8 +454,8 @@ class ProfileScreen extends ConsumerWidget {
               onTap: () => _showInfoSheet(
                 context,
                 'Privacy Policy',
-                'BidLive stores your profile, auction listings, bids, and wallet transactions securely in Neon PostgreSQL via Render. '
-                'Bidder display names are masked publicly during live auctions to protect your identity.',
+                'Instant Demo saves activity in this app or browser only. Signing in does not publish it. '
+                'Real accounts use the shared marketplace. Listings, bids and display names can be visible to others.',
               ),
             ),
           ]),
@@ -532,285 +560,6 @@ class _MenuItem extends StatelessWidget {
   }
 }
 
-// ─── WALLET ──────────────────────────────────────────────────────────────────
-
-class WalletScreen extends ConsumerWidget {
-  const WalletScreen({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(currentUserProvider).value;
-    final transactionsAsync = ref.watch(userTransactionsProvider);
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Wallet')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          // Balance card
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppTheme.primaryOrange, AppTheme.primaryDark],
-                begin: Alignment.topLeft, end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Available Balance',
-                    style: TextStyle(color: Colors.white70, fontSize: 14)),
-                const SizedBox(height: 8),
-                Text('\$${user?.walletBalance.toStringAsFixed(2) ?? '0.00'}',
-                    style: const TextStyle(color: Colors.white,
-                        fontSize: 40, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 16),
-                Row(children: [
-                  Expanded(child: ElevatedButton.icon(
-                    onPressed: () => _showTopUp(context, ref),
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Top Up'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: AppTheme.primaryOrange,
-                    ),
-                  )),
-                  const SizedBox(width: 12),
-                  Expanded(child: OutlinedButton.icon(
-                    onPressed: () => _showWithdraw(context, ref, user?.walletBalance ?? 0.0),
-                    icon: const Icon(Icons.arrow_upward, size: 18, color: Colors.white),
-                    label: const Text('Withdraw', style: TextStyle(color: Colors.white)),
-                    style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Colors.white60)),
-                  )),
-                ]),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          Text('Recent Transactions', style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 12),
-
-          transactionsAsync.when(
-            loading: () => const Center(child: Padding(
-              padding: EdgeInsets.all(20),
-              child: CircularProgressIndicator(),
-            )),
-            error: (e, _) => Text('Error loading transactions'),
-            data: (transactions) {
-              if (transactions.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: Column(
-                      children: [
-                        const Icon(Icons.receipt_long_outlined, size: 48, color: Colors.grey),
-                        const SizedBox(height: 12),
-                        Text('No transactions yet', style: Theme.of(context).textTheme.bodyLarge),
-                        const SizedBox(height: 4),
-                        Text('Top up your wallet to get started!', style: Theme.of(context).textTheme.bodySmall),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              return Column(
-                children: transactions.map((t) {
-                  final isPositive = t.amount > 0;
-                  final color = isPositive ? AppTheme.success : AppTheme.error;
-                  final icon = t.type == 'Top Up'
-                      ? Icons.add_circle_outline
-                      : t.type == 'Won'
-                          ? Icons.emoji_events_outlined
-                          : Icons.payment_outlined;
-                  final amountStr = isPositive
-                      ? '+\$${t.amount.toStringAsFixed(2)}'
-                      : '-\$${t.amount.abs().toStringAsFixed(2)}';
-                  final ago = DateTime.now().difference(t.date);
-                  String dateStr;
-                  if (ago.inMinutes < 60) {
-                    dateStr = '${ago.inMinutes}m ago';
-                  } else if (ago.inHours < 24) {
-                    dateStr = '${ago.inHours}h ago';
-                  } else {
-                    dateStr = '${ago.inDays}d ago';
-                  }
-                  return _Transaction(
-                    type: t.type,
-                    amount: amountStr,
-                    date: dateStr,
-                    color: color,
-                    icon: icon,
-                  );
-                }).toList(),
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showTopUp(BuildContext context, WidgetRef ref) {
-    final ctrl = TextEditingController();
-    bool isLoading = false;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20,
-              MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Add Funds', style: Theme.of(context).textTheme.headlineMedium),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: ctrl, keyboardType: TextInputType.number,
-                autofocus: true,
-                style: Theme.of(context).textTheme.headlineLarge
-                    ?.copyWith(color: AppTheme.primaryOrange),
-                decoration: const InputDecoration(prefixText: '\$ ', hintText: '0'),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: [10, 25, 50, 100, 250].map((a) =>
-                  ActionChip(
-                    label: Text('\$$a'),
-                    onPressed: () => ctrl.text = a.toString(),
-                  )
-                ).toList(),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: () {
-                    final amount = double.tryParse(ctrl.text) ?? 0;
-                    if (amount <= 0) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Enter a valid amount'),
-                          backgroundColor: AppTheme.error,
-                        ),
-                      );
-                      return;
-                    }
-                    Navigator.pop(ctx);
-                    context.push('/payment-method', extra: amount);
-                  },
-                  child: const Text('Add Funds'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showWithdraw(
-      BuildContext context, WidgetRef ref, double availableBalance) {
-    final ctrl = TextEditingController();
-    bool isLoading = false;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-              20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Withdraw Funds',
-                  style: Theme.of(context).textTheme.headlineMedium),
-              const SizedBox(height: 6),
-              Text(
-                'Available: \$${availableBalance.toStringAsFixed(2)}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: ctrl,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineLarge
-                    ?.copyWith(color: AppTheme.primaryOrange),
-                decoration:
-                    const InputDecoration(prefixText: '\$ ', hintText: '0'),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: isLoading
-                      ? null
-                      : () async {
-                          final amount = double.tryParse(ctrl.text) ?? 0;
-                          if (amount <= 0 || amount > availableBalance) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Enter a valid amount within your balance'),
-                                backgroundColor: AppTheme.error,
-                              ),
-                            );
-                            return;
-                          }
-                          setModalState(() => isLoading = true);
-                          final result = await ref
-                              .read(userRepositoryProvider)
-                              .withdrawFromWallet(amount);
-                          setModalState(() => isLoading = false);
-                          if (!ctx.mounted) return;
-                          Navigator.pop(ctx);
-                          result.fold(
-                            (f) => ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                  content: Text(f.message),
-                                  backgroundColor: AppTheme.error),
-                            ),
-                            (_) => ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                    '\$${amount.toStringAsFixed(2)} withdrawn successfully.'),
-                                backgroundColor: AppTheme.success,
-                              ),
-                            ),
-                          );
-                        },
-                  child: isLoading
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                              color: Colors.white, strokeWidth: 2))
-                      : const Text('Confirm Withdrawal'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 void _showInfoSheet(BuildContext context, String title, String content) {
   showModalBottomSheet(
     context: context,
@@ -850,7 +599,16 @@ class WatchlistScreen extends ConsumerWidget {
     final watchlistAsync = ref.watch(watchlistProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Watchlist')),
+      appBar: AppBar(
+        title: const Text('Watchlist'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => context.push('/compare?from=watchlist'),
+            icon: const Icon(Icons.compare_arrows_rounded),
+            label: const Text('Compare'),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(watchlistProvider),
         child: watchlistAsync.when(
@@ -865,50 +623,6 @@ class WatchlistScreen extends ConsumerWidget {
     );
   }
 }
-
-class _Transaction extends StatelessWidget {
-  final String type, amount, date;
-  final Color color;
-  final IconData icon;
-
-  const _Transaction({required this.type, required this.amount,
-      required this.date, required this.color, required this.icon});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40, height: 40,
-            decoration: BoxDecoration(
-                color: color.withOpacity(0.12), shape: BoxShape.circle),
-            child: Icon(icon, color: color, size: 20),
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(type, style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(fontWeight: FontWeight.w600)),
-              Text(date, style: Theme.of(context).textTheme.bodySmall),
-            ],
-          )),
-          Text(amount, style: TextStyle(color: color,
-              fontWeight: FontWeight.w700, fontSize: 15)),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── EDIT PROFILE ────────────────────────────────────────────────────────────
 
 class EditProfileScreen extends ConsumerStatefulWidget {
   const EditProfileScreen({super.key});
@@ -979,7 +693,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                       child: Container(
                         padding: const EdgeInsets.all(6),
                         decoration: const BoxDecoration(
-                            color: AppTheme.primaryOrange, shape: BoxShape.circle),
+                            color: AppTheme.brand, shape: BoxShape.circle),
                         child: const Icon(Icons.camera_alt, color: Colors.white, size: 16),
                       ),
                     ),

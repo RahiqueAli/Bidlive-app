@@ -3,7 +3,7 @@
 class AppConstants {
   // App info
   static const String appName = 'BidLive';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.1.0';
 
   // Firestore collections
   static const String usersCollection = 'users';

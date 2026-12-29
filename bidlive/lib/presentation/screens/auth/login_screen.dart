@@ -17,15 +17,6 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  static const _brandSignal = Color(0xFFEA580C);
-  static const _primary = Color(0xFFC2410C);
-  static const _surface = Color(0xFFF8FAFC);
-  static const _onSurface = Color(0xFF0F172A);
-  static const _onSurfaceVariant = Color(0xFF475569);
-  static const _outline = Color(0xFF64748B);
-  static const _outlineVariant = Color(0xFFCBD5E1);
-  static const _secondaryContainer = Color(0xFFCCFBF1);
-  static const _onSecondaryContainer = Color(0xFF004D46);
 
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
@@ -79,7 +70,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _signInAsDemo() async {
     setState(() {
       _isLoading = true;
-      _statusMessage = 'Demo session ready — entering live room.';
+      _statusMessage = 'Opening your private demo on this device.';
     });
     final result = await ref.read(authRepositoryProvider).signInAsDemo();
     if (!mounted) return;
@@ -111,23 +102,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }) {
     return InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(color: _outline, fontSize: 14),
-      prefixIcon: Icon(prefixIcon, size: 18, color: _outline),
+      hintStyle: TextStyle(color: context.palette.outline, fontSize: 14),
+      prefixIcon: Icon(prefixIcon, size: 18, color: context.palette.outline),
       suffixIcon: suffixIcon,
       filled: true,
-      fillColor: Colors.white.withValues(alpha: 0.85),
+      fillColor: context.palette.surfaceContainerLow.withValues(alpha: 0.85),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(6),
-        borderSide: BorderSide(color: _outlineVariant.withValues(alpha: 0.8)),
+        borderSide: BorderSide(color: context.palette.outlineVariant.withValues(alpha: 0.8)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(6),
-        borderSide: BorderSide(color: _outlineVariant.withValues(alpha: 0.8)),
+        borderSide: BorderSide(color: context.palette.outlineVariant.withValues(alpha: 0.8)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(6),
-        borderSide: const BorderSide(color: _primary, width: 1.4),
+        borderSide: BorderSide(color: context.palette.primary, width: 1.4),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(6),
@@ -145,7 +136,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return LoadingOverlay(
       isLoading: _isLoading,
       child: Scaffold(
-        backgroundColor: _surface,
+        backgroundColor: context.palette.surface,
         body: Stack(
           fit: StackFit.expand,
           children: [
@@ -154,14 +145,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               'assets/images/glass_studio_backdrop.jpg',
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
-                      Color(0xFFFFEDE7),
-                      Color(0xFFF1F5F9),
-                      Color(0xFFCCFBF1),
+                      context.palette.primaryContainer,
+                      context.palette.surface,
+                      context.palette.secondaryContainer,
                     ],
                   ),
                 ),
@@ -171,7 +162,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
               child: Container(
-                color: const Color(0xFF0B1326).withValues(alpha: 0.20),
+                color: context.palette.surface.withValues(alpha: context.palette.brightness == Brightness.dark ? .85 : .35),
               ),
             ),
 
@@ -189,15 +180,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(32),
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.78),
+                            color: context.palette.surfaceContainerLow.withValues(alpha: 0.78),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.92),
+                              color: context.palette.surfaceContainerLow.withValues(alpha: 0.92),
                               width: 1,
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: _onSurface.withValues(alpha: 0.12),
+                                color: context.palette.onSurface.withValues(alpha: 0.12),
                                 blurRadius: 32,
                                 offset: const Offset(0, 12),
                               ),
@@ -211,18 +202,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               children: [
                                 // Brand Mark
                                 Row(
-                                  mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    IconButton(
+                                      tooltip: 'Back to welcome',
+                                      onPressed: () => context.canPop() ? context.pop() : context.go('/welcome'),
+                                      color: context.palette.onSurface,
+                                      icon: const Icon(Icons.arrow_back_rounded),
+                                    ),
                                     Container(
                                       width: 36,
                                       height: 36,
                                       padding: const EdgeInsets.all(4),
                                       decoration: BoxDecoration(
                                         color:
-                                            Colors.white.withValues(alpha: 0.9),
+                                            context.palette.surfaceContainerLow.withValues(alpha: 0.9),
                                         borderRadius: BorderRadius.circular(6),
                                         border: Border.all(
-                                          color: _outlineVariant
+                                          color: context.palette.outlineVariant
                                               .withValues(alpha: 0.7),
                                         ),
                                       ),
@@ -232,12 +228,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-                                    const Text(
+                                    Text(
                                       'BidLive',
                                       style: TextStyle(
                                         fontSize: 18,
                                         fontWeight: FontWeight.w700,
-                                        color: _onSurface,
+                                        color: context.palette.onSurface,
                                         letterSpacing: -0.2,
                                       ),
                                     ),
@@ -246,42 +242,42 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                                 const SizedBox(height: 18),
 
-                                const Text(
+                                Text(
                                   'Welcome back',
                                   style: TextStyle(
                                     fontSize: 28,
                                     fontWeight: FontWeight.w700,
-                                    color: _onSurface,
+                                    color: context.palette.onSurface,
                                     letterSpacing: -0.5,
                                     height: 1.2,
                                   ),
                                 ).animate().fadeIn(delay: 80.ms),
                                 const SizedBox(height: 4),
-                                const Text(
+                                Text(
                                   'Sign in to continue bidding',
                                   style: TextStyle(
                                     fontSize: 14,
-                                    color: _onSurfaceVariant,
+                                    color: context.palette.onSurfaceVariant,
                                   ),
                                 ).animate().fadeIn(delay: 120.ms),
 
                                 const SizedBox(height: 24),
 
                                 // Email Field
-                                const Text(
+                                Text(
                                   'Email address',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
-                                    color: _onSurface,
+                                    color: context.palette.onSurface,
                                   ),
                                 ),
                                 const SizedBox(height: 6),
                                 TextFormField(
                                   controller: _emailCtrl,
                                   keyboardType: TextInputType.emailAddress,
-                                  style: const TextStyle(
-                                      fontSize: 14, color: _onSurface),
+                                  style: TextStyle(
+                                      fontSize: 14, color: context.palette.onSurface),
                                   decoration: _fieldDecoration(
                                     hint: 'Email address',
                                     prefixIcon: Icons.mail_outline_rounded,
@@ -304,23 +300,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text(
+                                    Text(
                                       'Password',
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
-                                        color: _onSurface,
+                                        color: context.palette.onSurface,
                                       ),
                                     ),
                                     GestureDetector(
                                       onTap: () =>
                                           context.push('/forgot-password'),
-                                      child: const Text(
+                                      child: Text(
                                         'Forgot password?',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: _primary,
+                                          color: context.palette.primary,
                                         ),
                                       ),
                                     ),
@@ -330,8 +326,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 TextFormField(
                                   controller: _passwordCtrl,
                                   obscureText: _obscurePassword,
-                                  style: const TextStyle(
-                                      fontSize: 14, color: _onSurface),
+                                  style: TextStyle(
+                                      fontSize: 14, color: context.palette.onSurface),
                                   decoration: _fieldDecoration(
                                     hint: 'Password',
                                     prefixIcon: Icons.lock_outline_rounded,
@@ -341,7 +337,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                             ? Icons.visibility_outlined
                                             : Icons.visibility_off_outlined,
                                         size: 18,
-                                        color: _onSurfaceVariant,
+                                        color: context.palette.onSurfaceVariant,
                                       ),
                                       onPressed: () => setState(() =>
                                           _obscurePassword = !_obscurePassword),
@@ -366,7 +362,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   child: ElevatedButton(
                                     onPressed: _signIn,
                                     style: ElevatedButton.styleFrom(
-                                      backgroundColor: _primary,
+                                      backgroundColor: AppTheme.brand,
                                       foregroundColor: Colors.white,
                                       elevation: 0,
                                       shape: RoundedRectangleBorder(
@@ -388,25 +384,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   children: [
                                     Expanded(
                                       child: Divider(
-                                        color: _outlineVariant
+                                        color: context.palette.outlineVariant
                                             .withValues(alpha: 0.7),
                                         height: 1,
                                       ),
                                     ),
-                                    const Padding(
+                                    Padding(
                                       padding:
                                           EdgeInsets.symmetric(horizontal: 14),
                                       child: Text(
                                         'or',
                                         style: TextStyle(
                                           fontSize: 13,
-                                          color: _outline,
+                                          color: context.palette.outline,
                                         ),
                                       ),
                                     ),
                                     Expanded(
                                       child: Divider(
-                                        color: _outlineVariant
+                                        color: context.palette.outlineVariant
                                             .withValues(alpha: 0.7),
                                         height: 1,
                                       ),
@@ -425,19 +421,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       'https://www.google.com/favicon.ico',
                                       width: 18,
                                       height: 18,
-                                      errorBuilder: (_, __, ___) => const Icon(
+                                      errorBuilder: (_, __, ___) => Icon(
                                         Icons.g_mobiledata,
                                         size: 22,
-                                        color: _onSurface,
+                                        color: context.palette.onSurface,
                                       ),
                                     ),
                                     label: const Text('Continue with Google'),
                                     style: OutlinedButton.styleFrom(
                                       backgroundColor:
-                                          Colors.white.withValues(alpha: 0.8),
-                                      foregroundColor: _onSurface,
+                                          context.palette.surfaceContainerLow.withValues(alpha: 0.8),
+                                      foregroundColor: context.palette.onSurface,
                                       side: BorderSide(
-                                        color: _outlineVariant
+                                        color: context.palette.outlineVariant
                                             .withValues(alpha: 0.8),
                                       ),
                                       shape: RoundedRectangleBorder(
@@ -453,23 +449,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                                 const SizedBox(height: 8),
 
-                                // Try Instant Demo
+                                // Try Instant Demo · Local only
                                 SizedBox(
                                   height: 44,
                                   child: OutlinedButton.icon(
                                     onPressed: _signInAsDemo,
-                                    icon: const Icon(
+                                    icon: Icon(
                                       Icons.bolt_rounded,
                                       size: 20,
-                                      color: _brandSignal,
+                                      color: context.palette.primary,
                                     ),
-                                    label: const Text('Try Instant Demo'),
+                                    label: const Text('Try Instant Demo · Local only'),
                                     style: OutlinedButton.styleFrom(
                                       backgroundColor:
-                                          Colors.white.withValues(alpha: 0.8),
-                                      foregroundColor: _onSurface,
+                                          context.palette.surfaceContainerLow.withValues(alpha: 0.8),
+                                      foregroundColor: context.palette.onSurface,
                                       side: BorderSide(
-                                        color: _outlineVariant
+                                        color: context.palette.outlineVariant
                                             .withValues(alpha: 0.8),
                                       ),
                                       shape: RoundedRectangleBorder(
@@ -489,24 +485,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   Container(
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
-                                      color: _secondaryContainer
+                                      color: context.palette.secondaryContainer
                                           .withValues(alpha: 0.9),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Row(
                                       children: [
-                                        const Icon(
+                                        Icon(
                                           Icons.check_circle_outline_rounded,
                                           size: 18,
-                                          color: _onSecondaryContainer,
+                                          color: context.palette.onSecondaryContainer,
                                         ),
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
                                             _statusMessage!,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 13,
-                                              color: _onSecondaryContainer,
+                                              color: context.palette.onSecondaryContainer,
                                             ),
                                           ),
                                         ),
@@ -518,25 +514,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 const SizedBox(height: 20),
 
                                 // Sign Up Prompt
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                Wrap(
+                                  alignment: WrapAlignment.center,
                                   children: [
-                                    const Text(
+                                    Text(
                                       "Don't have an account?",
                                       style: TextStyle(
                                         fontSize: 14,
-                                        color: _onSurfaceVariant,
+                                        color: context.palette.onSurfaceVariant,
                                       ),
                                     ),
                                     const SizedBox(width: 4),
                                     GestureDetector(
-                                      onTap: () => context.go('/register'),
-                                      child: const Text(
+                                      onTap: () => context.push('/register'),
+                                      child: Text(
                                         'Sign up',
                                         style: TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.w600,
-                                          color: _primary,
+                                          color: context.palette.primary,
                                         ),
                                       ),
                                     ),

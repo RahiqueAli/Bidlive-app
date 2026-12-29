@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:dartz/dartz.dart';
 import 'package:dio/dio.dart';
 import '../../core/errors/failures.dart';
-import '../../core/services/api_client.dart';
 import '../../core/services/ws_service.dart';
 import '../../domain/entities/auction_entity.dart';
 import '../../domain/entities/bid_entity.dart';
@@ -11,10 +9,12 @@ import '../../domain/repositories/auction_repository.dart';
 import 'api_mappers.dart';
 
 class AuctionRepositoryImpl implements AuctionRepository {
-  AuctionRepositoryImpl();
+  AuctionRepositoryImpl({required Dio dio, required Stream<WsEvent> events})
+      : _dio = dio,
+        _events = events;
 
-  final ApiClient _api = ApiClient.instance;
-  final WsService _ws = WsService.instance;
+  final Dio _dio;
+  final Stream<WsEvent> _events;
 
   String _dioError(DioException e, String fallback) {
     final data = e.response?.data;
@@ -30,7 +30,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
     String? query,
     String? sellerId,
   }) async {
-    final res = await _api.dio.get(
+    final res = await _dio.get(
       '/auctions',
       queryParameters: {
         if (status != null) 'status': status,
@@ -47,7 +47,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Stream<List<AuctionEntity>> getLiveAuctions({String? category}) async* {
     yield await _fetchAuctions(status: 'live', category: category);
-    await for (final ev in _ws.events) {
+    await for (final ev in _events) {
       if (const {
         'auction_created',
         'auction_updated',
@@ -64,7 +64,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   Stream<List<AuctionEntity>> getAuctionsByStatus(AuctionStatus status) async* {
     final statusName = status.name;
     yield await _fetchAuctions(status: statusName);
-    await for (final ev in _ws.events) {
+    await for (final ev in _events) {
       if (const {
         'auction_created',
         'auction_updated',
@@ -79,15 +79,15 @@ class AuctionRepositoryImpl implements AuctionRepository {
 
   @override
   Stream<AuctionEntity> getAuctionById(String auctionId) async* {
-    final res = await _api.dio.get('/auctions/$auctionId');
+    final res = await _dio.get('/auctions/$auctionId');
     yield auctionFromApi(res.data as Map<String, dynamic>);
-    await for (final ev in _ws.events) {
+    await for (final ev in _events) {
       if (const {
         'auction_updated',
         'auction_ended',
         'bid_placed',
       }.contains(ev.event)) {
-        final updated = await _api.dio.get('/auctions/$auctionId');
+        final updated = await _dio.get('/auctions/$auctionId');
         yield auctionFromApi(updated.data as Map<String, dynamic>);
       }
     }
@@ -96,14 +96,14 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Stream<List<BidEntity>> getAuctionBids(String auctionId) async* {
     Future<List<BidEntity>> fetch() async {
-      final res = await _api.dio.get('/auctions/$auctionId/bids');
+      final res = await _dio.get('/auctions/$auctionId/bids');
       return (res.data as List)
           .map((e) => bidFromApi(e as Map<String, dynamic>))
           .toList();
     }
 
     yield await fetch();
-    await for (final ev in _ws.events) {
+    await for (final ev in _events) {
       if (ev.event == 'bid_placed') {
         yield await fetch();
       }
@@ -111,16 +111,17 @@ class AuctionRepositoryImpl implements AuctionRepository {
   }
 
   @override
-  Stream<List<Map<String, dynamic>>> getAuctionComments(String auctionId) async* {
+  Stream<List<Map<String, dynamic>>> getAuctionComments(
+      String auctionId) async* {
     Future<List<Map<String, dynamic>>> fetch() async {
-      final res = await _api.dio.get('/auctions/$auctionId/comments');
+      final res = await _dio.get('/auctions/$auctionId/comments');
       return (res.data as List)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
     }
 
     yield await fetch();
-    await for (final ev in _ws.events) {
+    await for (final ev in _events) {
       if (ev.event == 'comment_added') {
         yield await fetch();
       }
@@ -133,7 +134,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
     String text,
   ) async {
     try {
-      await _api.dio.post(
+      await _dio.post(
         '/auctions/$auctionId/comments',
         data: {'text': text},
       );
@@ -146,14 +147,14 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Stream<List<Map<String, dynamic>>> getAuctionOffers(String auctionId) async* {
     Future<List<Map<String, dynamic>>> fetch() async {
-      final res = await _api.dio.get('/auctions/$auctionId/offers');
+      final res = await _dio.get('/auctions/$auctionId/offers');
       return (res.data as List)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
     }
 
     yield await fetch();
-    await for (final ev in _ws.events) {
+    await for (final ev in _events) {
       if (ev.event == 'offer_created' || ev.event == 'offer_updated') {
         yield await fetch();
       }
@@ -167,7 +168,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
     String? note,
   }) async {
     try {
-      await _api.dio.post(
+      await _dio.post(
         '/auctions/$auctionId/offers',
         data: {'amount': amount, if (note != null) 'note': note},
       );
@@ -184,7 +185,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
     bool accept,
   ) async {
     try {
-      await _api.dio.patch(
+      await _dio.patch(
         '/auctions/$auctionId/offers/$offerId',
         data: {'status': accept ? 'accepted' : 'rejected'},
       );
@@ -204,6 +205,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   }) async {
     try {
       var list = await _fetchAuctions(category: category, query: query);
+      list.removeWhere((auction) => auction.status == AuctionStatus.cancelled);
       if (minPrice != null) {
         list = list.where((a) => a.currentBid >= minPrice).toList();
       }
@@ -226,10 +228,9 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, String>> createAuction(
     AuctionEntity auction,
-    List<File> images,
   ) async {
     try {
-      final res = await _api.dio.post(
+      final res = await _dio.post(
         '/auctions',
         data: {
           'title': auction.title,
@@ -255,7 +256,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, void>> updateAuction(AuctionEntity auction) async {
     try {
-      await _api.dio.patch(
+      await _dio.patch(
         '/auctions/${auction.auctionId}',
         data: {
           'title': auction.title,
@@ -279,7 +280,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, void>> cancelAuction(String auctionId) async {
     try {
-      await _api.dio.post('/auctions/$auctionId/cancel');
+      await _dio.post('/auctions/$auctionId/cancel');
       return const Right(null);
     } on DioException catch (e) {
       return Left(ServerFailure(_dioError(e, 'Failed to cancel auction')));
@@ -293,7 +294,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   ) async {
     try {
       final hours = newDuration.inHours < 1 ? 1 : newDuration.inHours;
-      await _api.dio.post(
+      await _dio.post(
         '/auctions/$auctionId/restart',
         data: {'duration_hours': hours},
       );
@@ -304,9 +305,10 @@ class AuctionRepositoryImpl implements AuctionRepository {
   }
 
   @override
-  Future<Either<Failure, void>> placeBid(String auctionId, double amount) async {
+  Future<Either<Failure, void>> placeBid(
+      String auctionId, double amount) async {
     try {
-      await _api.dio.post(
+      await _dio.post(
         '/auctions/$auctionId/bids',
         data: {'amount': amount},
       );
@@ -324,7 +326,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, void>> buyNow(String auctionId) async {
     try {
-      await _api.dio.post('/auctions/$auctionId/buy-now');
+      await _dio.post('/auctions/$auctionId/buy-now');
       return const Right(null);
     } on DioException catch (e) {
       return Left(ServerFailure(_dioError(e, 'Buy It Now failed')));
@@ -337,7 +339,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
     double maxAmount,
   ) async {
     try {
-      await _api.dio.post(
+      await _dio.post(
         '/auctions/$auctionId/auto-bid',
         data: {'max_amount': maxAmount},
       );
@@ -350,7 +352,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, void>> addToWatchlist(String auctionId) async {
     try {
-      await _api.dio.post('/watchlist/$auctionId');
+      await _dio.post('/watchlist/$auctionId');
       return const Right(null);
     } on DioException catch (e) {
       return Left(ServerFailure(_dioError(e, 'Failed to add to watchlist')));
@@ -360,10 +362,11 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, void>> removeFromWatchlist(String auctionId) async {
     try {
-      await _api.dio.delete('/watchlist/$auctionId');
+      await _dio.delete('/watchlist/$auctionId');
       return const Right(null);
     } on DioException catch (e) {
-      return Left(ServerFailure(_dioError(e, 'Failed to remove from watchlist')));
+      return Left(
+          ServerFailure(_dioError(e, 'Failed to remove from watchlist')));
     }
   }
 
@@ -379,7 +382,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, List<AuctionEntity>>> getWatchlist() async {
     try {
-      final res = await _api.dio.get('/watchlist');
+      final res = await _dio.get('/watchlist');
       final list = (res.data as List)
           .map((e) => auctionFromApi(e as Map<String, dynamic>))
           .toList();
@@ -391,27 +394,52 @@ class AuctionRepositoryImpl implements AuctionRepository {
 
   @override
   Stream<List<AuctionEntity>> getUserBidAuctions(String userId) async* {
+    yield await _myBids(userId);
+    await for (final event in _events) {
+      if (const {
+        'bid_placed',
+        'auction_ended',
+        'auction_updated',
+        'auction_deleted'
+      }.contains(event.event)) {
+        yield await _myBids(userId);
+      }
+    }
+  }
+
+  Future<List<AuctionEntity>> _myBids(String userId) async {
     try {
-      final res = await _api.dio.get('/users/me/bid-auctions');
+      final res = await _dio.get('/users/me/bid-auctions');
       final list = (res.data as List)
           .map((e) => auctionFromApi(e as Map<String, dynamic>))
           .toList();
-      yield list;
+      return list;
     } catch (_) {
       final all = await _fetchAuctions();
-      yield all.where((a) => a.currentBidderId == userId).toList();
+      return all.where((a) => a.currentBidderId == userId).toList();
     }
   }
 
   @override
   Stream<List<AuctionEntity>> getSellerAuctions(String sellerId) async* {
     yield await _fetchAuctions(sellerId: sellerId);
+    await for (final event in _events) {
+      if (const {
+        'auction_created',
+        'bid_placed',
+        'auction_ended',
+        'auction_updated',
+        'auction_deleted'
+      }.contains(event.event)) {
+        yield await _fetchAuctions(sellerId: sellerId);
+      }
+    }
   }
 
   @override
   Stream<List<AuctionEntity>> getAllAuctions() async* {
     yield await _fetchAuctions();
-    await for (final ev in _ws.events) {
+    await for (final ev in _events) {
       if (const {
         'auction_created',
         'auction_updated',
@@ -427,7 +455,7 @@ class AuctionRepositoryImpl implements AuctionRepository {
   @override
   Future<Either<Failure, void>> deleteAuction(String auctionId) async {
     try {
-      await _api.dio.delete('/auctions/$auctionId');
+      await _dio.delete('/auctions/$auctionId');
       return const Right(null);
     } on DioException catch (e) {
       return Left(ServerFailure(_dioError(e, 'Failed to delete auction')));

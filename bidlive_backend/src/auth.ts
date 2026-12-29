@@ -32,6 +32,10 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
   const token = header.slice('Bearer '.length).trim();
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as AuthPayload;
+    if (decoded.userId === 'demo-user-bidlive' || decoded.email === 'demo@bidlive.app') {
+      res.status(401).json({ error: 'Shared demo sessions are retired' });
+      return;
+    }
     req.user = decoded;
     next();
   } catch {

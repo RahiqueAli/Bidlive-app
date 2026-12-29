@@ -66,7 +66,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       isLoading: _isLoading,
       child: Scaffold(
         appBar: AppBar(
-          leading: BackButton(onPressed: () => context.go('/login')),
+          leading: BackButton(onPressed: () => context.canPop() ? context.pop() : context.go('/welcome')),
           title: const Text('Create Account'),
           backgroundColor: Colors.transparent,
         ),
@@ -173,7 +173,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         Switch(
                           value: _isSeller,
                           onChanged: (v) => setState(() => _isSeller = v),
-                          activeColor: AppTheme.primaryOrange,
+                          activeColor: AppTheme.brand,
                         ),
                       ],
                     ),

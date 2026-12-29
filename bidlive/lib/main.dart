@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_stripe/flutter_stripe.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'core/services/api_client.dart';
 import 'core/services/notification_service.dart';
 import 'app/router.dart';
 import 'core/theme/app_theme.dart';
@@ -23,9 +22,8 @@ void main() async {
   ]);
   final prefs = results[0] as SharedPreferences;
 
-  final stripeKey = dotenv.isInitialized
-      ? (dotenv.env['STRIPE_PUBLISHABLE_KEY'] ?? '')
-      : '';
+  final stripeKey =
+      dotenv.isInitialized ? (dotenv.env['STRIPE_PUBLISHABLE_KEY'] ?? '') : '';
   if (!kIsWeb && stripeKey.isNotEmpty) {
     Stripe.publishableKey = stripeKey;
   }
@@ -41,13 +39,6 @@ void main() async {
   if (!kIsWeb) {
     unawaited(NotificationService().init());
   }
-  unawaited(_warmUpBackend());
-}
-
-Future<void> _warmUpBackend() async {
-  try {
-    await ApiClient.instance.dio.get('/health');
-  } catch (_) {}
 }
 
 class BidLiveApp extends ConsumerWidget {
@@ -57,9 +48,31 @@ class BidLiveApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
     final isDark = ref.watch(themeModeProvider);
+    final local = ref.watch(localMarketProvider) != null;
 
     return MaterialApp.router(
       title: 'BidLive',
+      builder: (context, child) {
+        if (!local) return child!;
+        return Column(children: [
+          Material(
+              color: context.palette.primaryContainer,
+              child: SafeArea(
+                  bottom: false,
+                  child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Text(
+                          'Demo · Live auctions · Your bids and listings stay local',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: context.palette.onPrimaryContainer,
+                              fontSize: 12))))),
+          Expanded(
+              child: MediaQuery.removePadding(
+                  context: context, removeTop: true, child: child!)),
+        ]);
+      },
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

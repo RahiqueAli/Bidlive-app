@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/services/local_market.dart';
 import 'package:dartz/dartz.dart';
 import 'package:dio/dio.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -10,7 +12,9 @@ import '../../domain/repositories/auth_repository.dart';
 import 'api_mappers.dart';
 
 class AuthRepositoryImpl implements AuthRepository {
-  AuthRepositoryImpl();
+  AuthRepositoryImpl(this.prefs);
+  final SharedPreferences prefs;
+  static const _demoKey = 'local_demo_active_v1';
 
   final ApiClient _api = ApiClient.instance;
   final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
@@ -32,7 +36,7 @@ class AuthRepositoryImpl implements AuthRepository {
   void _setUser(UserEntity? user) {
     _cachedUser = user;
     _authController.add(user);
-    if (user != null) {
+    if (user != null && user.uid != LocalMarket.uid) {
       WsService.instance.connect();
     } else {
       WsService.instance.disconnect();
@@ -60,6 +64,7 @@ class AuthRepositoryImpl implements AuthRepository {
         data: {'email': email.trim(), 'password': password},
       );
       final data = res.data as Map<String, dynamic>;
+      await prefs.remove(_demoKey);
       await _api.saveToken(data['token'] as String);
       final user = userFromApi(data['user'] as Map<String, dynamic>);
       _setUser(user);
@@ -87,6 +92,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
       final data = res.data as Map<String, dynamic>;
+      await prefs.remove(_demoKey);
       await _api.saveToken(data['token'] as String);
       final user = userFromApi(data['user'] as Map<String, dynamic>);
       _setUser(user);
@@ -120,6 +126,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
       final data = res.data as Map<String, dynamic>;
+      await prefs.remove(_demoKey);
       await _api.saveToken(data['token'] as String);
       final user = userFromApi(data['user'] as Map<String, dynamic>);
       _setUser(user);
@@ -133,23 +140,22 @@ class AuthRepositoryImpl implements AuthRepository {
 
   Future<Either<Failure, UserEntity>> signInAsDemo() async {
     try {
-      final res = await _api.dio.post('/auth/demo');
-      final data = res.data as Map<String, dynamic>;
-      await _api.saveToken(data['token'] as String);
-      final user = userFromApi(data['user'] as Map<String, dynamic>);
+      final user = userFromApi(LocalMarket.profile(prefs));
+      await _api.clearToken();
+      await prefs.setBool(_demoKey, true);
       _setUser(user);
       return Right(user);
-    } on DioException catch (e) {
-      return Left(AuthFailure(_dioError(e, 'Instant demo login failed')));
     } catch (_) {
-      return const Left(AuthFailure('Instant demo login failed. Please try again.'));
+      return const Left(
+          AuthFailure('Instant demo login failed. Please try again.'));
     }
   }
 
   @override
   Future<Either<Failure, void>> signOut() async {
+    await prefs.remove(_demoKey);
     try {
-      await _googleSignIn.signOut();
+      if (_cachedUser?.uid != LocalMarket.uid) await _googleSignIn.signOut();
     } catch (_) {}
     await _api.clearToken();
     _setUser(null);
@@ -159,7 +165,8 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<Either<Failure, void>> sendPasswordResetEmail(String email) async {
     return const Left(
-      AuthFailure('Password reset emails are not yet enabled on the Render backend.'),
+      AuthFailure(
+          'Password reset emails are not yet enabled on the Render backend.'),
     );
   }
 
@@ -170,6 +177,10 @@ class AuthRepositoryImpl implements AuthRepository {
     String? avatarUrl,
   }) async {
     try {
+      if (_cachedUser?.uid == LocalMarket.uid) {
+        return const Left(
+            ServerFailure('Use a real account to edit your profile.'));
+      }
       final res = await _api.dio.patch(
         '/auth/me',
         data: {
@@ -190,10 +201,17 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<UserEntity?> getCurrentUser() async {
     try {
+      if (prefs.getBool(_demoKey) == true) {
+        return userFromApi(LocalMarket.profile(prefs));
+      }
       final token = await _api.getToken();
       if (token == null || token.isEmpty) return null;
       final res = await _api.dio.get('/auth/me');
       final user = userFromApi(res.data as Map<String, dynamic>);
+      if (user.uid == 'demo-user-bidlive' || user.email == 'demo@bidlive.app') {
+        await _api.clearToken();
+        return null;
+      }
       _cachedUser = user;
       WsService.instance.connect();
       return user;

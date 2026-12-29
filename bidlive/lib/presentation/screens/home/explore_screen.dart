@@ -1,6 +1,7 @@
 // lib/presentation/screens/home/explore_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
@@ -21,6 +22,13 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   String _selectedCategory = 'All';
   String _sortBy = 'newest';
   double? _minPrice, _maxPrice;
+  Map<String,dynamic> _lastParams = const {};
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +40,10 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       if (_maxPrice != null) 'maxPrice': _maxPrice,
     };
 
-    final resultsAsync = ref.watch(searchResultsProvider(searchParams));
+    // Riverpod family arguments use identity for maps. Keep the key stable
+    // while the grid rebuilds after the asynchronous search completes.
+    if (!mapEquals(_lastParams, searchParams)) _lastParams = searchParams;
+    final resultsAsync = ref.watch(searchResultsProvider(_lastParams));
     final savedSearches = ref.watch(savedSearchesProvider);
 
     return Scaffold(
@@ -61,7 +72,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 savedSearches.contains(_query.trim())
                     ? Icons.bookmark
                     : Icons.bookmark_add_outlined,
-                color: AppTheme.primaryOrange,
+                color: context.palette.primary,
               ),
               tooltip: 'Save search',
               onPressed: () {
@@ -90,7 +101,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 itemBuilder: (_, i) {
                   final saved = savedSearches[i];
                   return InputChip(
-                    avatar: const Icon(Icons.bookmark, size: 14, color: AppTheme.primaryOrange),
+                    avatar: Icon(Icons.bookmark, size: 14, color: context.palette.primary),
                     label: Text(saved, style: const TextStyle(fontSize: 12)),
                     onPressed: () {
                       _searchCtrl.text = saved;
@@ -118,7 +129,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                   selected: isSelected,
                   onSelected: (_) =>
                       setState(() => _selectedCategory = cat),
-                  selectedColor: AppTheme.primaryOrange,
+                  selectedColor: AppTheme.brand,
                   labelStyle: TextStyle(
                       color: isSelected ? Colors.white : null),
                 );
@@ -130,10 +141,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             child: resultsAsync.when(
               loading: () => GridView.builder(
                 padding: const EdgeInsets.all(16),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2, crossAxisSpacing: 12,
-                  mainAxisSpacing: 12, mainAxisExtent: 280,
-                ),
+                gridDelegate: AuctionCard.grid(context),
                 itemCount: 6,
                 itemBuilder: (_, __) => const SkeletonCard(),
               ),
@@ -155,10 +163,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     )
                   : GridView.builder(
                       padding: const EdgeInsets.all(16),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2, crossAxisSpacing: 12,
-                        mainAxisSpacing: 12, mainAxisExtent: 280,
-                      ),
+                      gridDelegate: AuctionCard.grid(context),
                       itemCount: auctions.length,
                       itemBuilder: (_, i) =>
                           AuctionCard(auction: auctions[i], index: i),
@@ -206,7 +211,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                   setState(() => _sortBy = s['value']!);
                   Navigator.pop(ctx);
                 },
-                selectedColor: AppTheme.primaryOrange,
+                selectedColor: AppTheme.brand,
                 labelStyle: TextStyle(
                     color: _sortBy == s['value'] ? Colors.white : null),
               )).toList(),

@@ -11,9 +11,9 @@ class SplashScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
-            colors: [Color(0xFF1A1210), Color(0xFF2D1B14), Color(0xFF14100F)],
+            colors: [context.palette.surface, context.palette.primaryContainer, context.palette.surface],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -31,7 +31,7 @@ class SplashScreen extends StatelessWidget {
                   borderRadius: BorderRadius.circular(28),
                   boxShadow: [
                     BoxShadow(
-                      color: AppTheme.primaryOrange.withOpacity(0.35),
+                      color: context.palette.primary.withOpacity(0.35),
                       blurRadius: 28,
                       offset: const Offset(0, 10),
                     ),
@@ -43,7 +43,7 @@ class SplashScreen extends StatelessWidget {
               Text(
                 'BidLive',
                 style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                  color: Colors.white,
+                  color: context.palette.onSurface,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.5,
                 ),
@@ -52,7 +52,7 @@ class SplashScreen extends StatelessWidget {
               Text(
                 'Bid. Win. Repeat.',
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: AppTheme.primaryOrange,
+                  color: context.palette.primary,
                   fontWeight: FontWeight.w600,
                 ),
               ).animate().fadeIn(delay: 500.ms, duration: 400.ms),

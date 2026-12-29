@@ -11,20 +11,20 @@ class BidRules {
   }
 
   static double minimumNextBid(double currentBid) {
-    return currentBid + nextIncrement(currentBid);
+    return ((currentBid + nextIncrement(currentBid)) * 100).round() / 100;
   }
 
   static String tierLabel(double currentBid) {
-    if (currentBid < 100) return 'Starter Tier (+\$5)';
-    if (currentBid < 500) return 'Mid Tier (+\$25)';
-    if (currentBid < 2000) return 'Pro Tier (+\$50)';
-    if (currentBid < 10000) return 'Marquee Tier (+\$100)';
-    return 'Elite Tier (+\$250)';
+    if (currentBid < 100) return 'Starter Tier';
+    if (currentBid < 500) return 'Mid Tier';
+    if (currentBid < 2000) return 'Pro Tier';
+    if (currentBid < 10000) return 'Marquee Tier';
+    return 'Elite Tier';
   }
 
   static List<double> quickBidOptions(double currentBid) {
     final step = nextIncrement(currentBid);
-    final minBid = currentBid + step;
+    final minBid = minimumNextBid(currentBid);
     return [
       minBid,
       minBid + step,

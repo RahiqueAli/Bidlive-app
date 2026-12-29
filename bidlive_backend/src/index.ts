@@ -1,3 +1,4 @@
+import { registerWallet } from './wallet';
 import http from 'http';
 import crypto from 'crypto';
 import path from 'path';
@@ -14,6 +15,10 @@ dotenv.config();
 
 const app = express();
 app.use(cors());
+registerWallet(app, pool);
+const listingJson = express.json({ limit: '3mb' });
+app.post('/auctions', listingJson);
+app.patch('/auctions/:id', listingJson);
 app.use(express.json());
 // Serve non-secret public runtime config for Flutter Web so dotenv.load() succeeds
 app.get('/assets/.env', (req, res) => {
@@ -62,7 +67,7 @@ wss.on('connection', (socket) => {
 });
 
 const PUBLIC_USER_COLS =
-  'id, name, email, role, wallet_balance, fcm_token, avatar_url, created_at';
+  'id, name, email, role, verified_balance, verified_balance AS wallet_balance, fcm_token, avatar_url, created_at';
 
 const GOOGLE_CLIENT_ID =
   process.env.GOOGLE_CLIENT_ID ||
@@ -91,6 +96,10 @@ app.post('/auth/register', async (req, res) => {
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
+  if (normalizedEmail === 'demo@bidlive.app') {
+    res.status(400).json({ error: 'Reserved demo address' });
+    return;
+  }
   try {
     const existing = await pool.query('SELECT id FROM users WHERE email = $1', [
       normalizedEmail,
@@ -131,6 +140,10 @@ app.post('/auth/login', async (req, res) => {
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
+  if (normalizedEmail === 'demo@bidlive.app') {
+    res.status(400).json({ error: 'Reserved demo address' });
+    return;
+  }
   try {
     const result = await pool.query(
       `SELECT ${PUBLIC_USER_COLS}, password_hash FROM users WHERE email = $1`,
@@ -212,6 +225,10 @@ app.post('/auth/google', async (req, res) => {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail === 'demo@bidlive.app') {
+      res.status(400).json({ error: 'Reserved demo address' });
+      return;
+    }
     const displayName = (name || normalizedEmail.split('@')[0]).trim();
 
     const existing = await pool.query(
@@ -253,39 +270,9 @@ app.post('/auth/google', async (req, res) => {
   }
 });
 
-app.post('/auth/demo', async (_req, res) => {
-  const demoEmail = 'demo@bidlive.app';
-  const demoId = 'demo-user-bidlive';
-  try {
-    const existing = await pool.query(
-      `SELECT ${PUBLIC_USER_COLS} FROM users WHERE email = $1`,
-      [demoEmail]
-    );
-
-    let user;
-    if ((existing.rowCount ?? 0) > 0) {
-      user = existing.rows[0];
-    } else {
-      const inserted = await pool.query(
-        `INSERT INTO users (id, name, email, role, wallet_balance)
-         VALUES ($1, 'Demo Bidder', $2, 'user', 10000.00)
-         RETURNING ${PUBLIC_USER_COLS}`,
-        [demoId, demoEmail]
-      );
-      user = inserted.rows[0];
-    }
-
-    const token = signToken({
-      userId: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-    });
-    res.json({ token, user });
-  } catch (err) {
-    console.error('POST /auth/demo error:', err);
-    res.status(500).json({ error: 'Instant demo login failed' });
-  }
+// Shared demo credentials are retired. Older clients must update.
+app.post('/auth/demo', (_req, res) => {
+  res.status(410).json({ error: 'Update BidLive to use the local demo.' });
 });
 
 app.get('/auth/me', requireAuth, async (req: AuthRequest, res) => {
@@ -326,6 +313,31 @@ app.patch('/auth/me', requireAuth, async (req: AuthRequest, res) => {
 
 // ─── Auctions ────────────────────────────────────────────────────────────────
 
+// Retain legacy rows for audit, but exclude the former shared account from
+// public results, price validation, watchlists and bidding history.
+const demoIds = "(SELECT id FROM users WHERE id = 'demo-user-bidlive' OR email = 'demo@bidlive.app')";
+const marketplace = `(
+  SELECT a.id,a.seller_id,a.seller_name,a.seller_avatar_url,a.title,a.description,
+         a.category,a.condition,a.image_urls,a.starting_price,a.reserve_price,
+         a.buy_it_now_price,a.status,a.location,a.specifications,a.ending_soon_notified,
+         a.start_time,a.end_time,a.created_at,
+         CASE WHEN a.current_bidder_id IN ${demoIds}
+              THEN COALESCE(top_bid.amount, a.starting_price) ELSE a.current_bid END AS current_bid,
+         CASE WHEN a.current_bidder_id IN ${demoIds}
+              THEN top_bid.bidder_id ELSE a.current_bidder_id END AS current_bidder_id,
+         CASE WHEN a.current_bidder_id IN ${demoIds}
+              THEN top_bid.bidder_name ELSE a.current_bidder_name END AS current_bidder_name,
+         GREATEST(0, a.bid_count - (SELECT COUNT(*) FROM bids b
+           WHERE b.auction_id = a.id AND b.bidder_id IN ${demoIds}))::int AS bid_count
+  FROM auctions a
+  LEFT JOIN LATERAL (
+    SELECT amount,bidder_id,bidder_name FROM bids b
+    WHERE b.auction_id = a.id AND b.bidder_id NOT IN ${demoIds}
+    ORDER BY amount DESC, created_at DESC LIMIT 1
+  ) top_bid ON a.current_bidder_id IN ${demoIds}
+  WHERE a.seller_id NOT IN ${demoIds}
+)`;
+
 app.get('/auctions', async (req, res) => {
   const { status, category, q, seller_id } = req.query;
   const conditions: string[] = [];
@@ -351,7 +363,7 @@ app.get('/auctions', async (req, res) => {
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   try {
     const result = await pool.query(
-      `SELECT * FROM auctions ${where} ORDER BY created_at DESC`,
+      `SELECT * FROM ${marketplace} visible ${where} ORDER BY created_at DESC`,
       params
     );
     res.json(result.rows);
@@ -363,7 +375,7 @@ app.get('/auctions', async (req, res) => {
 
 app.get('/auctions/:id', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM auctions WHERE id = $1', [
+    const result = await pool.query(`SELECT * FROM ${marketplace} visible WHERE id = $1`, [
       req.params.id,
     ]);
     if ((result.rowCount ?? 0) === 0) {
@@ -492,8 +504,9 @@ app.patch('/auctions/:id', requireAuth, async (req: AuthRequest, res) => {
         req.params.id,
       ]
     );
-    broadcast('auction_updated', result.rows[0]);
-    res.json(result.rows[0]);
+    const visible = await pool.query(`SELECT * FROM ${marketplace} m WHERE id = $1`, [req.params.id]);
+    if (visible.rows[0]) broadcast('auction_updated', visible.rows[0]);
+    res.json(visible.rows[0] ?? { id: req.params.id });
   } catch (err) {
     console.error('PATCH /auctions/:id error:', err);
     res.status(500).json({ error: 'Failed to update auction' });
@@ -547,8 +560,9 @@ app.post('/auctions/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
       `UPDATE auctions SET status = 'cancelled' WHERE id = $1 RETURNING *`,
       [req.params.id]
     );
-    broadcast('auction_updated', result.rows[0]);
-    res.json(result.rows[0]);
+    const visible = await pool.query(`SELECT * FROM ${marketplace} m WHERE id = $1`, [req.params.id]);
+    if (visible.rows[0]) broadcast('auction_updated', visible.rows[0]);
+    res.json(visible.rows[0] ?? { id: req.params.id });
   } catch (err) {
     console.error('POST /auctions/:id/cancel error:', err);
     res.status(500).json({ error: 'Failed to cancel auction' });
@@ -583,8 +597,9 @@ app.post('/auctions/:id/restart', requireAuth, async (req: AuthRequest, res) => 
        RETURNING *`,
       [hours, req.params.id]
     );
-    broadcast('auction_updated', result.rows[0]);
-    res.json(result.rows[0]);
+    const visible = await pool.query(`SELECT * FROM ${marketplace} m WHERE id = $1`, [req.params.id]);
+    if (visible.rows[0]) broadcast('auction_updated', visible.rows[0]);
+    res.json(visible.rows[0] ?? { id: req.params.id });
   } catch (err) {
     console.error('POST /auctions/:id/restart error:', err);
     res.status(500).json({ error: 'Failed to restart auction' });
@@ -593,10 +608,35 @@ app.post('/auctions/:id/restart', requireAuth, async (req: AuthRequest, res) => 
 
 // ─── Bids & Buy Now ──────────────────────────────────────────────────────────
 
+// Public feed: project only the item, bid, time and registered display name.
+// Never use the bidder's account ID, avatar, email or automatic bid limit here.
+app.get('/bid-activity', async (_req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT a.id AS auction_id, a.title, b.amount, b.created_at,
+         CASE WHEN trim(u.name) = '' OR u.name ~* '(@|https?://|www[.]|([0-9][ .()+-]*){7})'
+              THEN 'Bidder' ELSE trim(u.name) END AS bidder_name
+       FROM bids b
+       JOIN auctions a ON a.id = b.auction_id
+       JOIN users u ON u.id = b.bidder_id
+       WHERE a.status IN ('live', 'ended')
+         AND a.seller_id NOT IN ${demoIds}
+         AND b.bidder_id NOT IN ${demoIds}
+         AND a.seller_id <> 'local-demo' AND b.bidder_id <> 'local-demo'
+       ORDER BY b.created_at DESC, b.id DESC LIMIT 50`
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result.rows);
+  } catch (err) {
+    console.error('GET /bid-activity error:', err);
+    res.status(500).json({ error: 'Failed to fetch bid activity' });
+  }
+});
+
 app.get('/auctions/:id/bids', async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT * FROM bids WHERE auction_id = $1 ORDER BY amount DESC, created_at DESC`,
+      `SELECT * FROM bids WHERE auction_id = $1 AND bidder_id NOT IN ${demoIds} ORDER BY amount DESC, created_at DESC`,
       [req.params.id]
     );
     res.json(result.rows);
@@ -619,8 +659,9 @@ app.post('/auctions/:id/bids', requireAuth, async (req: AuthRequest, res) => {
   try {
     await client.query('BEGIN');
 
+    await client.query('SELECT id FROM auctions WHERE id = $1 FOR UPDATE', [auctionId]);
     const auctionRes = await client.query(
-      'SELECT * FROM auctions WHERE id = $1 FOR UPDATE',
+      `SELECT * FROM ${marketplace} visible WHERE id = $1`,
       [auctionId]
     );
     if ((auctionRes.rowCount ?? 0) === 0) {
@@ -673,6 +714,7 @@ app.post('/auctions/:id/bids', requireAuth, async (req: AuthRequest, res) => {
     const autoBidRes = await client.query(
       `SELECT * FROM auto_bids
        WHERE auction_id = $1 AND user_id <> $2 AND max_amount >= $3
+         AND user_id NOT IN ${demoIds}
        ORDER BY max_amount DESC, created_at ASC
        LIMIT 1`,
       [auctionId, req.user!.userId, amount + 1]
@@ -724,6 +766,7 @@ app.post('/auctions/:id/bids', requireAuth, async (req: AuthRequest, res) => {
 
     await client.query('COMMIT');
 
+    finalAuction.bid_count = auction.bid_count + (finalBid.is_auto_bid ? 2 : 1);
     const payload = { auction: finalAuction, bid: finalBid };
     broadcast('bid_placed', payload);
     res.status(201).json(payload);
@@ -741,8 +784,9 @@ app.post('/auctions/:id/buy-now', requireAuth, async (req: AuthRequest, res) => 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM auctions WHERE id = $1 FOR UPDATE', [auctionId]);
     const auctionRes = await client.query(
-      'SELECT * FROM auctions WHERE id = $1 FOR UPDATE',
+      `SELECT * FROM ${marketplace} visible WHERE id = $1`,
       [auctionId]
     );
     if ((auctionRes.rowCount ?? 0) === 0) {
@@ -769,6 +813,14 @@ app.post('/auctions/:id/buy-now', requireAuth, async (req: AuthRequest, res) => 
     }
 
     const price = Number(auction.buy_it_now_price);
+    const debit = await client.query(
+      'UPDATE users SET verified_balance=verified_balance-$1 WHERE id=$2 AND verified_balance >= $1 AND $1::numeric > 0 RETURNING id',
+      [price,req.user!.userId]);
+    if (!debit.rowCount) {
+      await client.query('ROLLBACK');
+      res.status(400).json({error:'Insufficient verified balance.'});
+      return;
+    }
     const updatedRes = await client.query(
       `UPDATE auctions
        SET status = 'ended',
@@ -784,11 +836,12 @@ app.post('/auctions/:id/buy-now', requireAuth, async (req: AuthRequest, res) => 
 
     await client.query(
       `INSERT INTO transactions (user_id, auction_id, type, amount, description)
-       VALUES ($1, $2, 'buy_now', $3, $4)`,
+       VALUES ($1, $2, 'Wallet purchase', -$3::numeric, $4)`,
       [req.user!.userId, auctionId, price, `Buy It Now: ${auction.title}`]
     );
 
     await client.query('COMMIT');
+    updatedRes.rows[0].bid_count = auction.bid_count + 1;
     broadcast('auction_ended', updatedRes.rows[0]);
     res.json(updatedRes.rows[0]);
   } catch (err) {
@@ -917,7 +970,7 @@ app.get('/watchlist', requireAuth, async (req: AuthRequest, res) => {
   try {
     const result = await pool.query(
       `SELECT a.* FROM watchlist w
-       JOIN auctions a ON a.id = w.auction_id
+       JOIN ${marketplace} a ON a.id = w.auction_id
        WHERE w.user_id = $1
        ORDER BY w.created_at DESC`,
       [req.user!.userId]
@@ -965,7 +1018,7 @@ app.post('/auctions/:id/auto-bid', requireAuth, async (req: AuthRequest, res) =>
   }
 
   try {
-    const auctionRes = await pool.query('SELECT * FROM auctions WHERE id = $1', [
+    const auctionRes = await pool.query(`SELECT * FROM ${marketplace} visible WHERE id = $1`, [
       req.params.id,
     ]);
     if ((auctionRes.rowCount ?? 0) === 0) {
@@ -1002,7 +1055,7 @@ app.post('/auctions/:id/auto-bid', requireAuth, async (req: AuthRequest, res) =>
 app.get('/users/me/bid-auctions', requireAuth, async (req: AuthRequest, res) => {
   try {
     const result = await pool.query(
-      `SELECT DISTINCT a.* FROM auctions a
+      `SELECT DISTINCT a.* FROM ${marketplace} a
        JOIN bids b ON b.auction_id = a.id
        WHERE b.bidder_id = $1
        ORDER BY a.created_at DESC`,
@@ -1017,89 +1070,15 @@ app.get('/users/me/bid-auctions', requireAuth, async (req: AuthRequest, res) => 
 
 // ─── Wallet ──────────────────────────────────────────────────────────────────
 
-app.post('/wallet/top-up', requireAuth, async (req: AuthRequest, res) => {
-  const amount = Number(req.body.amount);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    res.status(400).json({ error: 'Valid positive amount is required' });
-    return;
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const userRes = await client.query(
-      `UPDATE users
-       SET wallet_balance = wallet_balance + $1
-       WHERE id = $2
-       RETURNING ${PUBLIC_USER_COLS}`,
-      [amount, req.user!.userId]
-    );
-    await client.query(
-      `INSERT INTO transactions (user_id, type, amount, description)
-       VALUES ($1, 'Top Up', $2, 'Wallet top-up')`,
-      [req.user!.userId, amount]
-    );
-    await client.query('COMMIT');
-    res.json(userRes.rows[0]);
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('POST /wallet/top-up error:', err);
-    res.status(500).json({ error: 'Wallet top-up failed' });
-  } finally {
-    client.release();
-  }
+// Older clients cannot fund or cash out a wallet by asserting an amount.
+app.post(['/wallet/top-up', '/wallet/withdraw'], requireAuth, (_req, res) => {
+  res.status(410).json({error: 'Direct balance changes are disabled.'});
 });
-
-app.post('/wallet/withdraw', requireAuth, async (req: AuthRequest, res) => {
-  const amount = Number(req.body.amount);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    res.status(400).json({ error: 'Valid positive amount is required' });
-    return;
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const check = await client.query(
-      'SELECT wallet_balance FROM users WHERE id = $1 FOR UPDATE',
-      [req.user!.userId]
-    );
-    const balance = Number(check.rows[0]?.wallet_balance ?? 0);
-    if (balance < amount) {
-      await client.query('ROLLBACK');
-      res.status(400).json({ error: 'Insufficient wallet balance' });
-      return;
-    }
-
-    const userRes = await client.query(
-      `UPDATE users
-       SET wallet_balance = wallet_balance - $1
-       WHERE id = $2
-       RETURNING ${PUBLIC_USER_COLS}`,
-      [amount, req.user!.userId]
-    );
-    await client.query(
-      `INSERT INTO transactions (user_id, type, amount, description)
-       VALUES ($1, 'Withdrawal', $2, 'Wallet withdrawal')`,
-      [req.user!.userId, -amount]
-    );
-    await client.query('COMMIT');
-    res.json(userRes.rows[0]);
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('POST /wallet/withdraw error:', err);
-    res.status(500).json({ error: 'Wallet withdrawal failed' });
-  } finally {
-    client.release();
-  }
-});
-
-// ─── Transactions & Notifications ────────────────────────────────────────────
 
 app.get('/transactions', requireAuth, async (req: AuthRequest, res) => {
   try {
     const result = await pool.query(
-      `SELECT * FROM transactions WHERE user_id = $1 ORDER BY created_at DESC`,
+      `SELECT * FROM transactions WHERE user_id = $1 AND type IN ('Verified top-up','Wallet purchase') ORDER BY created_at DESC`,
       [req.user!.userId]
     );
     res.json(result.rows);
@@ -1186,33 +1165,24 @@ app.patch('/admin/users/:id/role', requireAdmin, async (req, res) => {
   }
 });
 
-app.patch('/admin/users/:id/balance', requireAdmin, async (req, res) => {
-  const balance = Number(req.body.wallet_balance);
-  if (!Number.isFinite(balance) || balance < 0) {
-    res.status(400).json({ error: 'Valid non-negative balance required' });
-    return;
-  }
-  try {
-    const result = await pool.query(
-      `UPDATE users SET wallet_balance = $1 WHERE id = $2 RETURNING ${PUBLIC_USER_COLS}`,
-      [balance, req.params.id]
-    );
-    if ((result.rowCount ?? 0) === 0) {
-      res.status(404).json({ error: 'User not found' });
-      return;
-    }
-    res.json(result.rows[0]);
-  } catch (err) {
-    console.error('PATCH /admin/users/:id/balance error:', err);
-    res.status(500).json({ error: 'Failed to update balance' });
-  }
+app.patch('/admin/users/:id/balance', requireAdmin, (_req, res) => {
+  res.status(410).json({error: 'Manual balance edits are disabled.'});
 });
-
-// ─── Safe schema migration on startup ────────────────────────────────────────
 
 async function ensureSchema() {
   try {
     await pool.query(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS verified_balance NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (verified_balance >= 0);
+      CREATE TABLE IF NOT EXISTS wallet_checkouts (
+        session_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        currency TEXT NOT NULL CHECK (currency IN ('usd','inr')),
+        amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+        usd_cents INTEGER NOT NULL CHECK (usd_cents BETWEEN 100 AND 1000000),
+        payment_intent TEXT UNIQUE,
+        credited_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
       ALTER TABLE auctions ADD COLUMN IF NOT EXISTS seller_name TEXT;
       ALTER TABLE auctions ADD COLUMN IF NOT EXISTS seller_avatar_url TEXT;
       ALTER TABLE auctions ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT 'used';
@@ -1248,7 +1218,8 @@ async function runAuctionScheduler() {
        RETURNING *`
     );
     for (const auction of started.rows) {
-      broadcast('auction_updated', auction);
+      const visible = await pool.query(`SELECT * FROM ${marketplace} m WHERE id = $1`, [auction.id]);
+      if (visible.rows[0]) broadcast('auction_updated', visible.rows[0]);
     }
 
     // 2. Ending-soon reminders (sendEndingSoonReminders — within 30 mins)
@@ -1261,7 +1232,9 @@ async function runAuctionScheduler() {
          AND end_time > NOW()
        RETURNING *`
     );
-    for (const auction of endingSoon.rows) {
+    for (const row of endingSoon.rows) {
+      const auction = (await pool.query(`SELECT * FROM ${marketplace} m WHERE id = $1`, [row.id])).rows[0];
+      if (!auction) continue;
       const watchers = await pool.query(
         `SELECT DISTINCT user_id FROM watchlist WHERE auction_id = $1`,
         [auction.id]
@@ -1284,7 +1257,9 @@ async function runAuctionScheduler() {
        WHERE status = 'live' AND end_time <= NOW()
        RETURNING *`
     );
-    for (const auction of ended.rows) {
+    for (const row of ended.rows) {
+      const auction = (await pool.query(`SELECT * FROM ${marketplace} m WHERE id = $1`, [row.id])).rows[0];
+      if (!auction) continue;
       if (auction.current_bidder_id) {
         await pool.query(
           `INSERT INTO notifications (user_id, type, title, message, auction_id)

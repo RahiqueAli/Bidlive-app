@@ -118,3 +118,16 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE INDEX IF NOT EXISTS idx_auctions_status_end ON auctions(status, end_time);
 CREATE INDEX IF NOT EXISTS idx_bids_auction ON bids(auction_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bids_bidder ON bids(bidder_id);
+
+-- Existing simulated balances remain archived. Only verified funds are spendable.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verified_balance NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (verified_balance >= 0);
+CREATE TABLE IF NOT EXISTS wallet_checkouts (
+  session_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  currency TEXT NOT NULL CHECK (currency IN ('usd','inr')),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+  usd_cents INTEGER NOT NULL CHECK (usd_cents BETWEEN 100 AND 1000000),
+  payment_intent TEXT UNIQUE,
+  credited_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

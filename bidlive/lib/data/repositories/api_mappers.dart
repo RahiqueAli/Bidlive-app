@@ -86,7 +86,7 @@ UserEntity userFromApi(Map<String, dynamic> j) {
     avatarUrl: j['avatar_url']?.toString(),
     phone: j['phone']?.toString(),
     role: _parseRole(j['role']),
-    walletBalance: _toDouble(j['wallet_balance']),
+    walletBalance: _toDouble(j['verified_balance']),
     rating: _toDouble(j['rating'], 5.0),
     reviewCount: _toInt(j['review_count']),
     fcmToken: j['fcm_token']?.toString(),
@@ -120,6 +120,7 @@ AuctionEntity auctionFromApi(Map<String, dynamic> j) {
     buyItNowPrice:
         j['buy_it_now_price'] != null ? _toDouble(j['buy_it_now_price']) : null,
     currentBid: _toDouble(j['current_bid'], _toDouble(j['starting_price'])),
+    publicBid: j['public_bid'] == null ? null : _toDouble(j['public_bid']),
     currentBidderId: j['current_bidder_id']?.toString(),
     currentBidderName: j['current_bidder_name']?.toString(),
     bidCount: _toInt(j['bid_count']),

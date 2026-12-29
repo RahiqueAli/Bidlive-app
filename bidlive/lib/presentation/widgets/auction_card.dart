@@ -2,7 +2,8 @@
 
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:bidlive/core/theme/app_theme.dart';
+import 'lot_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -16,22 +17,30 @@ class AuctionCard extends ConsumerStatefulWidget {
 
   const AuctionCard({super.key, required this.auction, this.index = 0});
 
+  static SliverGridDelegate grid(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final columns = width < 360
+        ? 1
+        : width < 720
+            ? 2
+            : width < 1060
+                ? 3
+                : 4;
+    final extra =
+        (MediaQuery.textScalerOf(context).scale(15) - 15).clamp(0, 30);
+    return SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 14,
+        mainAxisExtent:
+            (width < 530 && columns == 2 ? 308 : 352) + extra * 7.0);
+  }
+
   @override
   ConsumerState<AuctionCard> createState() => _AuctionCardState();
 }
 
 class _AuctionCardState extends ConsumerState<AuctionCard> {
-  static const _surface = Color(0xFF0D0B12);
-  static const _surfaceLow = Color(0xFF15121D);
-  static const _surfaceContainer = Color(0xFF1E192A);
-  static const _surfaceHigh = Color(0xFF29223A);
-  static const _onSurface = Color(0xFFF8FAFC);
-  static const _onSurfaceVariant = Color(0xFFB2ACC2);
-  static const _outlineVariant = Color(0xFF38304A);
-  static const _accent = Color(0xFFA855F7);
-  static const _accentText = Color(0xFFD8B4FE);
-  static const _liveEmerald = Color(0xFF34D399);
-
   bool _hovered = false;
   bool? _localWatched;
 
@@ -40,8 +49,8 @@ class _AuctionCardState extends ConsumerState<AuctionCard> {
     final auction = widget.auction;
     final currency = ref.watch(currencyProvider);
     final watchlist = ref.watch(watchlistProvider).value ?? const [];
-    final isWatched = _localWatched ??
-        watchlist.any((a) => a.auctionId == auction.auctionId);
+    final isWatched =
+        _localWatched ?? watchlist.any((a) => a.auctionId == auction.auctionId);
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -51,41 +60,41 @@ class _AuctionCardState extends ConsumerState<AuctionCard> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           decoration: BoxDecoration(
-            color: _surfaceContainer.withValues(alpha: 0.78),
+            color: context.palette.surfaceContainer.withValues(alpha: 0.78),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: _hovered
-                  ? _accent.withValues(alpha: 0.65)
-                  : _outlineVariant,
+                  ? context.palette.primary.withValues(alpha: 0.65)
+                  : context.palette.outlineVariant,
             ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 4:3 Image Header
-              Stack(
+              // The photo uses only the space left after the title and bid footer.
+              Expanded(
+                  child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  AspectRatio(
-                    aspectRatio: 4 / 3,
-                    child: Container(
-                      color: _surfaceLow,
-                      child: CachedNetworkImage(
-                        imageUrl: auction.thumbnailUrl,
-                        fit: BoxFit.cover,
-                        placeholder: (_, __) => Container(
-                          color: _surfaceLow,
-                          child: const Center(
-                            child: Icon(Icons.image_outlined,
-                                color: _onSurfaceVariant),
-                          ),
+                  Container(
+                    color: context.palette.surfaceContainerLow,
+                    child: LotImage(
+                      imageUrl: auction.thumbnailUrl,
+                      fit: BoxFit.cover,
+                      placeholder: (_, __) => Container(
+                        color: context.palette.surfaceContainerLow,
+                        child: Center(
+                          child: Icon(Icons.image_outlined,
+                              color: context.palette.onSurfaceVariant),
                         ),
-                        errorWidget: (_, __, ___) => Container(
-                          color: _surfaceLow,
-                          child: const Center(
-                            child: Icon(Icons.gavel_rounded,
-                                color: _onSurfaceVariant, size: 28),
-                          ),
+                      ),
+                      errorWidget: (_, __, ___) => Container(
+                        color: context.palette.surfaceContainerLow,
+                        child: Center(
+                          child: Icon(Icons.gavel_rounded,
+                              color: context.palette.onSurfaceVariant,
+                              size: 28),
                         ),
                       ),
                     ),
@@ -119,16 +128,20 @@ class _AuctionCardState extends ConsumerState<AuctionCard> {
                             width: 36,
                             height: 36,
                             decoration: BoxDecoration(
-                              color: _surface.withValues(alpha: 0.78),
+                              color: context.palette.surface
+                                  .withValues(alpha: 0.78),
                               shape: BoxShape.circle,
-                              border: Border.all(color: _outlineVariant),
+                              border: Border.all(
+                                  color: context.palette.outlineVariant),
                             ),
                             child: Icon(
                               isWatched
                                   ? Icons.favorite_rounded
                                   : Icons.favorite_border_rounded,
                               size: 18,
-                              color: isWatched ? _accent : _onSurface,
+                              color: isWatched
+                                  ? context.palette.primary
+                                  : context.palette.onSurface,
                             ),
                           ),
                         ),
@@ -136,133 +149,154 @@ class _AuctionCardState extends ConsumerState<AuctionCard> {
                     ),
                   ),
                 ],
-              ),
+              )),
 
               // Card body
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: _surfaceHigh,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              auction.category,
-                              style: const TextStyle(
-                                color: _onSurfaceVariant,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: context.palette.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(6),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            auction.title,
-                            maxLines: 2,
+                          child: Text(
+                            auction.category,
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: _onSurface,
-                              fontSize: 15,
+                            style: TextStyle(
+                              color: context.palette.onSurfaceVariant,
+                              fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              height: 1.3,
                             ),
                           ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                            height:
+                                (MediaQuery.textScalerOf(context).scale(15) *
+                                        2.6)
+                                    .ceilToDouble(),
+                            child: Text(
+                              auction.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: context.palette.onSurface,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                height: 1.3,
+                              ),
+                            )),
+                      ],
+                    ),
+
+                    const SizedBox(height: 10),
+                    // Price & Countdown row
+                    Container(
+                      padding: const EdgeInsets.only(top: 10),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(
+                            color: context.palette.outlineVariant
+                                .withValues(alpha: 0.65),
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                              child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Current Bid',
+                                        style: TextStyle(
+                                          color:
+                                              context.palette.onSurfaceVariant,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        formatBidPrice(
+                                            auction.currentBid, currency),
+                                        style: TextStyle(
+                                          color: context.palette.primary,
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ))),
+                          const SizedBox(width: 6),
+                          Flexible(
+                              child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '${auction.bidCount} ${auction.bidCount == 1 ? 'bid' : 'bids'}',
+                                        style: TextStyle(
+                                          color:
+                                              context.palette.onSurfaceVariant,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      if (auction.isLive)
+                                        CountdownTimer(
+                                          endTime: auction.endTime,
+                                          compact: true,
+                                          style: TextStyle(
+                                            color: context.palette.secondary,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            fontFeatures: [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        )
+                                      else
+                                        Text(
+                                          auction.status.name.toUpperCase(),
+                                          style: TextStyle(
+                                            color: context
+                                                .palette.onSurfaceVariant,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                    ],
+                                  ))),
                         ],
                       ),
-
-                      // Price & Countdown row
-                      Container(
-                        padding: const EdgeInsets.only(top: 10),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            top: BorderSide(
-                              color: _outlineVariant.withValues(alpha: 0.65),
-                            ),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Current Bid',
-                                  style: TextStyle(
-                                    color: _onSurfaceVariant,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  formatBidPrice(auction.currentBid, currency),
-                                  style: const TextStyle(
-                                    color: _accentText,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '${auction.bidCount} ${auction.bidCount == 1 ? 'bid' : 'bids'}',
-                                  style: const TextStyle(
-                                    color: _onSurfaceVariant,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                if (auction.isLive)
-                                  CountdownTimer(
-                                    endTime: auction.endTime,
-                                    compact: true,
-                                    style: const TextStyle(
-                                      color: _liveEmerald,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  )
-                                else
-                                  Text(
-                                    auction.status.name.toUpperCase(),
-                                    style: const TextStyle(
-                                      color: _onSurfaceVariant,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ],

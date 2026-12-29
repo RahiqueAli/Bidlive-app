@@ -7,6 +7,10 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
+import 'package:dio/dio.dart';
+import '../../core/services/api_client.dart';
+import '../../core/services/local_market.dart';
+import '../../core/services/ws_service.dart';
 import '../../core/constants/app_constants.dart';
 import '../../data/repositories/auth_repository_impl.dart';
 import '../../data/repositories/auction_repository_impl.dart';
@@ -16,9 +20,12 @@ import '../../domain/entities/auction_entity.dart';
 
 // ─── Firebase providers ───────────────────────────────────────────────────────
 
-final firebaseAuthProvider = Provider<FirebaseAuth>((_) => FirebaseAuth.instance);
-final firestoreProvider = Provider<FirebaseFirestore>((_) => FirebaseFirestore.instance);
-final firebaseStorageProvider = Provider<FirebaseStorage>((_) => FirebaseStorage.instance);
+final firebaseAuthProvider =
+    Provider<FirebaseAuth>((_) => FirebaseAuth.instance);
+final firestoreProvider =
+    Provider<FirebaseFirestore>((_) => FirebaseFirestore.instance);
+final firebaseStorageProvider =
+    Provider<FirebaseStorage>((_) => FirebaseStorage.instance);
 final googleSignInProvider = Provider<GoogleSignIn>((_) => GoogleSignIn());
 
 final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
@@ -28,15 +35,52 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
 // ─── Repository providers (Render + Neon API) ───────────────────────────────
 
 final authRepositoryProvider = Provider<AuthRepositoryImpl>((ref) {
-  return AuthRepositoryImpl();
+  return AuthRepositoryImpl(ref.watch(sharedPreferencesProvider));
+});
+
+final publicFeedProvider = Provider<Dio>((ref) {
+  final feed = Dio(BaseOptions(
+      baseUrl: ApiClient.instance.dio.options.baseUrl,
+      connectTimeout: const Duration(seconds: 60),
+      receiveTimeout: const Duration(seconds: 60)));
+  ref.onDispose(() => feed.close(force: true));
+  return feed;
+});
+
+final publicEventsProvider = Provider<Stream<WsEvent>>((ref) {
+  ref.watch(authStateProvider.select((s) => s.value?.uid));
+  if (ref.read(authStateProvider).value?.uid == LocalMarket.uid)
+    WsService.instance.connect();
+  return WsService.instance.events;
+});
+
+final localMarketProvider = Provider<LocalMarket?>((ref) {
+  final uid = ref.watch(authStateProvider.select((s) => s.value?.uid));
+  if (uid != LocalMarket.uid) return null;
+  final market = LocalMarket(ref.watch(sharedPreferencesProvider),
+      ref.watch(publicFeedProvider), ref.watch(publicEventsProvider));
+  ref.onDispose(market.dispose);
+  return market;
+});
+
+// Never fall back to the shared API while restoring or ending a session.
+final _marketClient = Provider<Dio>((ref) {
+  final uid = ref.watch(authStateProvider.select((s) => s.value?.uid));
+  if (uid == null) return Dio()..close(force: true);
+  if (uid == LocalMarket.uid) return ref.watch(localMarketProvider)!.dio;
+  return ApiClient.instance.dio;
 });
 
 final auctionRepositoryProvider = Provider<AuctionRepositoryImpl>((ref) {
-  return AuctionRepositoryImpl();
+  final local = ref.watch(localMarketProvider);
+  return AuctionRepositoryImpl(
+    dio: ref.watch(_marketClient),
+    events: local?.events ?? WsService.instance.events,
+  );
 });
 
 final userRepositoryProvider = Provider<UserRepositoryImpl>((ref) {
-  return UserRepositoryImpl();
+  return UserRepositoryImpl(ref.watch(_marketClient));
 });
 
 // ─── Auth state ──────────────────────────────────────────────────────────────
@@ -119,24 +163,34 @@ class CurrencyNotifier extends StateNotifier<AppCurrency> {
   }
 }
 
-String formatBidPrice(
-  num usdAmount,
-  AppCurrency currency, {
-  int decimalDigits = 0,
-}) {
-  if (currency == AppCurrency.inr) {
-    final inr = usdAmount * AppConstants.usdToInrRate;
-    return NumberFormat.currency(
-      locale: 'en_IN',
-      symbol: '₹',
-      decimalDigits: decimalDigits,
-    ).format(inr);
+extension AuctionMoney on AppCurrency {
+  double get rate => this == AppCurrency.inr ? AppConstants.usdToInrRate : 1;
+  String get symbol => this == AppCurrency.inr ? '₹' : r'$';
+
+  String format(num usd) => formatBidPrice(usd, this);
+
+  // No separators in editable fields. The API and bid rules always use USD.
+  String input(num usd) =>
+      (usd * rate).toStringAsFixed(2).replaceFirst(RegExp(r'\.00$'), '');
+
+  double? parseUsd(String? text) {
+    final value = text?.trim() ?? '';
+    if (!RegExp(r'^(?:\d+\.?\d{0,2}|\.\d{1,2})$').hasMatch(value)) return null;
+    final entered = double.tryParse(value);
+    if (entered == null || !entered.isFinite || entered > 1e9 * rate)
+      return null;
+    return (entered * 100 / rate).round() / 100;
   }
+}
+
+String formatBidPrice(num usdAmount, AppCurrency currency,
+    {int? decimalDigits}) {
+  final cents = (usdAmount * currency.rate * 100).round();
   return NumberFormat.currency(
-    locale: 'en_US',
-    symbol: '\$',
-    decimalDigits: decimalDigits,
-  ).format(usdAmount);
+    locale: currency == AppCurrency.inr ? 'en_IN' : 'en_US',
+    symbol: currency.symbol,
+    decimalDigits: decimalDigits ?? (cents % 100 == 0 ? 0 : 2),
+  ).format(cents / 100);
 }
 
 class NotificationsEnabledNotifier extends StateNotifier<bool> {
@@ -163,31 +217,35 @@ final watchlistProvider = FutureProvider<List<AuctionEntity>>((ref) async {
 
 final selectedCategoryProvider = StateProvider<String>((ref) => 'All');
 
-final liveAuctionsProvider = StreamProvider.family<List<AuctionEntity>, String?>((ref, category) {
-  return ref.watch(auctionRepositoryProvider).getLiveAuctions(
-      category: category == 'All' ? null : category);
+final liveAuctionsProvider = StreamProvider.autoDispose
+    .family<List<AuctionEntity>, String?>((ref, category) {
+  return ref
+      .watch(auctionRepositoryProvider)
+      .getLiveAuctions(category: category == 'All' ? null : category);
 });
 
-final auctionDetailProvider = StreamProvider.family<AuctionEntity, String>((ref, auctionId) {
+final auctionDetailProvider =
+    StreamProvider.autoDispose.family<AuctionEntity, String>((ref, auctionId) {
   return ref.watch(auctionRepositoryProvider).getAuctionById(auctionId);
 });
 
-final auctionBidsProvider = StreamProvider.family<List<dynamic>, String>((ref, auctionId) {
+final auctionBidsProvider =
+    StreamProvider.autoDispose.family<List<dynamic>, String>((ref, auctionId) {
   return ref.watch(auctionRepositoryProvider).getAuctionBids(auctionId);
 });
 
-final auctionCommentsProvider =
-    StreamProvider.family<List<Map<String, dynamic>>, String>((ref, auctionId) {
+final auctionCommentsProvider = StreamProvider.autoDispose
+    .family<List<Map<String, dynamic>>, String>((ref, auctionId) {
   return ref.watch(auctionRepositoryProvider).getAuctionComments(auctionId);
 });
 
-final auctionOffersProvider =
-    StreamProvider.family<List<Map<String, dynamic>>, String>((ref, auctionId) {
+final auctionOffersProvider = StreamProvider.autoDispose
+    .family<List<Map<String, dynamic>>, String>((ref, auctionId) {
   return ref.watch(auctionRepositoryProvider).getAuctionOffers(auctionId);
 });
 
 final userByIdProvider =
-    FutureProvider.family<UserEntity?, String>((ref, uid) async {
+    FutureProvider.autoDispose.family<UserEntity?, String>((ref, uid) async {
   final res = await ref.watch(userRepositoryProvider).getUserById(uid);
   return res.fold((_) => null, (u) => u);
 });
@@ -197,19 +255,23 @@ final homeSortProvider = StateProvider<String>((ref) => 'ending_soon');
 final savedSearchesProvider =
     StateNotifierProvider<SavedSearchesNotifier, List<String>>((ref) {
   final prefs = ref.watch(sharedPreferencesProvider);
-  return SavedSearchesNotifier(prefs);
+  final demo = ref.watch(localMarketProvider) != null;
+  return SavedSearchesNotifier(
+      prefs, demo ? 'demo_saved_searches' : 'saved_searches');
 });
 
 class SavedSearchesNotifier extends StateNotifier<List<String>> {
   final SharedPreferences _prefs;
-  static const _key = 'saved_searches';
+  final String _key;
 
-  SavedSearchesNotifier(this._prefs) : super(_prefs.getStringList(_key) ?? []);
+  SavedSearchesNotifier(this._prefs, this._key)
+      : super(_prefs.getStringList(_key) ?? []);
 
   void save(String query) {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
-    final next = [trimmed, ...state.where((q) => q != trimmed)].take(8).toList();
+    final next =
+        [trimmed, ...state.where((q) => q != trimmed)].take(8).toList();
     state = next;
     _prefs.setStringList(_key, next);
   }
@@ -224,27 +286,33 @@ class SavedSearchesNotifier extends StateNotifier<List<String>> {
 final recentlyViewedIdsProvider =
     StateNotifierProvider<RecentlyViewedNotifier, List<String>>((ref) {
   final prefs = ref.watch(sharedPreferencesProvider);
-  return RecentlyViewedNotifier(prefs);
+  final demo = ref.watch(localMarketProvider) != null;
+  return RecentlyViewedNotifier(
+      prefs, demo ? 'demo_recently_viewed_ids' : 'recently_viewed_ids');
 });
 
 class RecentlyViewedNotifier extends StateNotifier<List<String>> {
   final SharedPreferences _prefs;
-  static const _key = 'recently_viewed_ids';
+  final String _key;
 
-  RecentlyViewedNotifier(this._prefs) : super(_prefs.getStringList(_key) ?? []);
+  RecentlyViewedNotifier(this._prefs, this._key)
+      : super(_prefs.getStringList(_key) ?? []);
 
   void record(String auctionId) {
-    final next = [auctionId, ...state.where((id) => id != auctionId)].take(10).toList();
+    final next =
+        [auctionId, ...state.where((id) => id != auctionId)].take(10).toList();
     state = next;
     _prefs.setStringList(_key, next);
   }
 }
 
-final sellerAuctionsProvider = StreamProvider.family<List<AuctionEntity>, String>((ref, sellerId) {
+final sellerAuctionsProvider = StreamProvider.autoDispose
+    .family<List<AuctionEntity>, String>((ref, sellerId) {
   return ref.watch(auctionRepositoryProvider).getSellerAuctions(sellerId);
 });
 
-final userBidAuctionsProvider = StreamProvider.family<List<AuctionEntity>, String>((ref, userId) {
+final userBidAuctionsProvider = StreamProvider.autoDispose
+    .family<List<AuctionEntity>, String>((ref, userId) {
   return ref.watch(auctionRepositoryProvider).getUserBidAuctions(userId);
 });
 
@@ -259,14 +327,15 @@ final allUsersProvider = StreamProvider<List<UserEntity>>((ref) {
 
 // Search
 final searchQueryProvider = StateProvider<String>((ref) => '');
-final searchResultsProvider = FutureProvider.family<List<AuctionEntity>, Map<String, dynamic>>((ref, params) async {
+final searchResultsProvider = FutureProvider.autoDispose
+    .family<List<AuctionEntity>, Map<String, dynamic>>((ref, params) async {
   final result = await ref.watch(auctionRepositoryProvider).searchAuctions(
-    query: params['query'],
-    category: params['category'],
-    minPrice: params['minPrice'],
-    maxPrice: params['maxPrice'],
-    sortBy: params['sortBy'],
-  );
+        query: params['query'],
+        category: params['category'],
+        minPrice: params['minPrice'],
+        maxPrice: params['maxPrice'],
+        sortBy: params['sortBy'],
+      );
   return result.fold((_) => [], (auctions) => auctions);
 });
 
